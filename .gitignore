@@ -1,0 +1,25 @@
+# build output
+build/
+*.obj
+*.exe
+*.pdb
+*.ilk
+*.lst
+*.map
+
+# Visual Studio / VS Code
+.vs/
+x64/
+Debug/
+Release/
+*.user
+.vscode/
+
+# course toolchain (do not commit Microsoft / textbook binaries)
+ML.EXE
+ML.ERR
+LINK.EXE
+*.Lib
+*.lib
+*.DLL
+*.dll
