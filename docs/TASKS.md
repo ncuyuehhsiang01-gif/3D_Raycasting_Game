@@ -24,9 +24,9 @@
 - [ ] `UpdateGame`：讀鍵盤、呼叫上面的副程式、走路晃動
 
 ### C — render.asm
-- [ ] `RenderWalls` 第 (1)~(7) 步：先用單色畫出牆的形狀
-- [ ] 第 (6) 步填 `g_hitX`、`g_hitY`（小地圖光線要用）
-- [ ] 第 (8)~(10) 步：貼圖、南北向牆面變暗、霧
+- [x] `RenderWalls` 第 (1)~(7) 步：先用單色畫出牆的形狀
+- [x] 第 (6) 步填 `g_hitX`、`g_hitY`（小地圖光線要用）
+- [x] 第 (8)~(10) 步：貼圖、南北向牆面變暗、霧
 
 ### D — textures.asm、effects.asm
 - [ ] `PostProcess`（暗角＋閃光）
