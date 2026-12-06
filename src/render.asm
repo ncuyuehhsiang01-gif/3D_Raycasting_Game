@@ -7,9 +7,9 @@ TITLE render.asm - 3D rendering: background and raycasting
 ;
 ;  目前狀態：
 ;      [完成] RenderBackground（天花板、地板，越靠近地平線越融入霧色）
-;      [完成] RenderWalls 第 (1)~(7) 步：CastRay（DDA 找牆、填 g_hitX/Y）
-;             + DrawColumn（目前用「格子種類對應的單色」畫牆形）
-;      [待寫] 第 (8)~(10) 步：貼圖、南北向牆面變暗、霧（改 DrawColumn）
+;      [完成] RenderWalls：CastRay 做 (1)~(6)（DDA 找牆、填 g_hitX/Y）
+;                          DrawColumn 做 (7)~(10)（牆高、貼圖、南北向變暗、霧）
+;      注意：D 的貼圖完成前，g_tex 是洋紅棋盤格，牆看起來會是洋紅格子（正常）
 ;
 ;  浮點轉整數：RenderWalls 開頭把 FPU 捨入模式設成「向零截斷」（= C++ 的 (int)），
 ;              結束前改回原本的設定，所以 CastRay / DrawColumn 裡的 FISTP 都是截斷。
@@ -34,7 +34,8 @@ cTwo        REAL8 2.0
 cScreenW    REAL8 320.0                 ; = SCREEN_W
 cScreenH    REAL8 200.0                 ; = SCREEN_H
 cTexSize    REAL8 64.0                  ; = TEX_SIZE
-cFogScale   REAL8 17.066666666666666    ; = 256 / FOG_DIST(15.0)，距離乘上它就是霧的權重
+cFogScale   REAL8 28.444444444444443    ; = 256 / FOG_DIST(9.0)，距離乘上它就是霧的權重
+                                        ;   （原型是 FOG_DIST 15，覺得霧太淡改成 9；越小霧越濃）
 cHuge       REAL8 1.0e30                ; 光線與某軸平行時的 deltaDist
 cTiny       REAL8 1.0e-4                ; perpDist 的下限，避免除以 0
 c256        REAL8 256.0                 ; 存 g_hitX / g_hitY 時用（格 x 256）
@@ -59,14 +60,12 @@ wallTop     SDWORD 0                    ; 牆頂 y（沒裁切，可能 < 0，�
 drawY0      SDWORD 0                    ; 實際要畫的範圍 [drawY0, drawY1)
 drawY1      SDWORD 0
 
-; --- 第 (7) 步暫時用的單色：依格子種類（0 ~ CELL_MAX）選顏色，00RRGGBBh ---
-;     加上第 (8)~(10) 步的貼圖後就不用了
-wallColors  DWORD COLOR_MAGENTA         ; 0 空地：不應該撞到
-            DWORD 0B04030h              ; 1 紅磚
-            DWORD 0808080h              ; 2 石牆
-            DWORD 08B5A2Bh              ; 3 門
-            DWORD 030C060h              ; 4 出口
-            DWORD 0FFD040h              ; 5 鑰匙
+texX        SDWORD 0                    ; 貼圖的第幾欄（0 ~ 63）
+texY        SDWORD 0                    ; 貼圖的第幾列（0 ~ 63）；也當 FIMUL 的暫存
+sideShade   DWORD 0                     ; 牆面亮度 0~256（256 = 原色）
+fogW        DWORD 0                     ; 霧的權重 0~FOG_MAX
+texStep     REAL8 0.0                   ; 螢幕往下一個像素，貼圖 y 前進多少（= 64 / lineH）
+texPos      REAL8 0.0                   ; 目前的貼圖 y（小數）
 
 ; ============================================================================
 .code
@@ -330,11 +329,11 @@ PerpOk:
 CastRay ENDP
 
 ;-----------------------------------------------------------------------------
-DrawColumn PROC USES edi, colX:DWORD
-; 第 (7) 步：依 perpDist 算牆高，以 g_horizon 為中心畫出第 colX 欄
-; 目前用單色（wallColors[cell]），跨 y 格線的牆面調暗，方便確認牆形和 side 是否正確
-; TODO(C) 第 (8)~(10) 步：改成貼圖、sideShade、霧
-; 輸入：colX；以及 CastRay 填好的 perpDist、side、cell
+DrawColumn PROC USES ebx esi edi, colX:DWORD
+; 第 (7)~(10) 步：依 perpDist 算牆高，以 g_horizon 為中心，貼上貼圖、
+;                 南北向牆面調暗、依距離加霧，畫出第 colX 欄
+; 輸入：colX；以及 CastRay 填好的 rayDirX/Y、perpDist、side、cell
+;       FPU 必須已是截斷模式（RenderWalls 設定）
 ;-----------------------------------------------------------------------------
     ; ---- (7) lineH = (int)(SCREEN_H / perpDist)，至少 1 ----
     fld  cScreenH
@@ -366,32 +365,131 @@ Y0Ok:
 Y1Ok:
     mov  drawY1, edx
 
-    ; ---- 暫時的單色：依格子種類查表，不認得的格子用洋紅色 ----
-    mov  eax, cell
-    cmp  eax, CELL_MAX
-    jbe  CellOk
-    xor  eax, eax                       ; wallColors[0] = 洋紅
-CellOk:
-    mov  eax, wallColors[eax*4]
-    cmp  side, 1
-    jne  ColorReady
-    INVOKE ColorShade, eax, 190         ; 和之後 sideShade 的值一樣
-ColorReady:
+    ; ---- (8) wallX = 撞擊點在那一格牆面上的位置（0 ~ 1）→ 貼圖的第幾欄 ----
+    ;      side 0 撞到的是「x = 常數」的牆面，沿著牆走的是 y，所以取 y；side 1 反之
+    fld  perpDist
+    cmp  side, 0
+    jne  WallAlongX
+    fmul rayDirY
+    fadd g_posY                         ; wallX = posY + perpDist * rayDirY
+    jmp  WallFrac
+WallAlongX:
+    fmul rayDirX
+    fadd g_posX                         ; wallX = posX + perpDist * rayDirX
+WallFrac:
+    fld  st(0)
+    frndint                             ; 截斷模式下 = floor（座標都是正的）
+    fsubp st(1), st                     ; ST0 = wallX - floor(wallX)，只剩小數
+    fmul cTexSize
+    fistp texX                          ; 0 ~ 63
 
-    ; ---- 由上往下填這一欄；每往下一列，位址 + SCREEN_W*4 ----
-    mov  ecx, drawY1
-    sub  ecx, drawY0                    ; ecx = 要畫幾個像素
-    jle  ColDone                        ; 整欄都在畫面外（理論上不會發生）
+    ; 從某些方向看，貼圖會左右相反；翻回來才不會門把一下在左一下在右
+    ; （地圖 y 軸朝下，所以條件和 lodev 教學相反）
+    cmp  side, 0
+    jne  FlipCheckY
+    fld  rayDirX
+    ftst
+    fnstsw ax
+    fstp st(0)
+    sahf
+    jae  FlipDone                       ; side 0 且 rayDirX < 0 才翻
+    jmp  DoFlip
+FlipCheckY:
+    fld  rayDirY
+    ftst
+    fnstsw ax
+    fstp st(0)
+    sahf
+    jbe  FlipDone                       ; side 1 且 rayDirY > 0 才翻
+DoFlip:
+    mov  eax, TEX_MASK
+    sub  eax, texX
+    mov  texX, eax                      ; texX = 63 - texX
+FlipDone:
+
+    ; ---- (9) 亮度與霧（整數權重 0~256，給 ColorShade / ColorMix 用）----
+    mov  sideShade, 256
+    cmp  side, 1
+    jne  ShadeDone
+    mov  sideShade, 190                 ; 南北向牆面暗一點，轉角才看得出立體感
+ShadeDone:
+    fld  perpDist
+    fmul cFogScale                      ; = perpDist / FOG_DIST * 256
+    fistp fogW
+    cmp  fogW, FOG_MAX
+    jle  FogDone
+    mov  fogW, FOG_MAX                  ; 最遠也留一點原色，不會整片變霧
+FogDone:
+
+    ; ---- (10) 一個像素一個像素往下畫，貼圖 y 每列前進 texStep ----
+    ; texStep = 64 / lineH；texPos 從「裁掉的那一段」之後開始：(y0 - top) * texStep
+    fld  cTexSize
+    fidiv lineH
+    fst  texStep                        ; ST0 仍是 texStep
+    mov  eax, drawY0
+    sub  eax, wallTop
+    mov  texY, eax                      ; 借 texY 當暫存，給 FIMUL 用
+    fimul texY
+    fstp texPos                         ; FPU 堆疊空
+
+    ; esi -> 這張貼圖的第 texX 欄（第 0 列）
+    ;   g_tex[((cell-1) * TEX_PIXELS + texX) * 4]，之後每列再加 texY * TEX_SIZE * 4
+    mov  eax, cell
+    cmp  eax, 1
+    jb   BadCell
+    cmp  eax, NUM_TEX
+    ja   BadCell
+    dec  eax
+    imul eax, TEX_PIXELS
+    add  eax, texX
+    lea  esi, g_tex[eax*4]
+
+    ; edi -> g_frame 第 drawY0 列、第 colX 欄
     mov  edi, drawY0
     imul edi, SCREEN_W
     add  edi, colX
     shl  edi, 2                         ; * 4 bytes
     add  edi, OFFSET g_frame
+
+    mov  ebx, drawY1
+    sub  ebx, drawY0                    ; ebx = 要畫幾個像素
+    jle  ColDone                        ; 整欄都在畫面外（理論上不會發生）
 PixLoop:
+    fld  texPos
+    fistp texY                          ; (int)texPos
+    fld  texPos
+    fadd texStep
+    fstp texPos
+    mov  eax, texY
+    and  eax, TEX_MASK                  ; 保險：一定落在 0~63
+    shl  eax, TEX_SHIFT + 2             ; * TEX_SIZE * 4 bytes
+    mov  eax, [esi + eax]
+    cmp  sideShade, 256
+    je   NoShade                        ; 256 = 原色，省一次呼叫
+    INVOKE ColorShade, eax, sideShade
+NoShade:
+    INVOKE ColorMix, eax, FOG_COLOR, fogW
     mov  [edi], eax
+    add  edi, SCREEN_W * 4              ; 往下一列
+    dec  ebx
+    jnz  PixLoop
+    jmp  ColDone
+
+BadCell:
+    ; 不認得的格子：整欄畫洋紅色，一眼就看得出來
+    mov  edi, drawY0
+    imul edi, SCREEN_W
+    add  edi, colX
+    shl  edi, 2
+    add  edi, OFFSET g_frame
+    mov  ecx, drawY1
+    sub  ecx, drawY0
+    jle  ColDone
+BadLoop:
+    mov  DWORD PTR [edi], COLOR_MAGENTA
     add  edi, SCREEN_W * 4
     dec  ecx
-    jnz  PixLoop
+    jnz  BadLoop
 ColDone:
     ret
 DrawColumn ENDP
