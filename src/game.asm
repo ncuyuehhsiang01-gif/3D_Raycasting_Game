@@ -7,9 +7,8 @@ TITLE game.asm - game logic: init, input, movement, interaction
 ;      InitGame、SetMessage、Flash、IsWalkable、Interact、TryMove、Rotate、UpdateGame
 ;
 ;  目前狀態：
-;      [完成] InitGame、SetMessage、FlashScreen
-;      [部分] UpdateGame：閃光倒數、地平線計算已完成；移動 / 轉向 / 晃動待寫
-;      [待寫] IsWalkable、Interact、TryMove、Rotate（下方有空殼與說明）
+;      [完成] InitGame、SetMessage、FlashScreen、IsWalkable、TryMove、Rotate、Interact
+;      [完成] UpdateGame：前後移動、左右轉向、閃光倒數與走路晃動
 ;
 ;  浮點運算小抄（x87 FPU）：
 ;      fld  a          ; 推入 a           ST0 = a
@@ -19,15 +18,17 @@ TITLE game.asm - game logic: init, input, movement, interaction
 ;      fistp n         ; ST0 轉成整數存到 n（四捨五入）並彈出
 ;      比較：fld a / fcomp b / fnstsw ax / sahf，之後用 ja / jb / je 判斷
 ;            （MASM 6.11 不支援 FCOMI，只能用這個寫法）
-;      小數轉整數要「無條件捨去」（C++ 的 (int)）：見 FloorToInt 的說明
+;      小數轉整數要向零截斷（C++ 的 (int)）：見 TryMove 的捨入模式設定
 ; =============================================================================
 INCLUDE raycaster.inc
 
 ; 這個檔案自己用的副程式
 IsWalkable  PROTO, cellX:SDWORD, cellY:SDWORD
 Interact    PROTO, cellX:SDWORD, cellY:SDWORD
+MoveAlongView PROTO, direction:SDWORD
 TryMove     PROTO
 Rotate      PROTO, dirSign:SDWORD
+RotateVector PROTO, pX:PTR REAL8, pY:PTR REAL8, pSin:PTR REAL8
 
 ; ============================================================================
 .data
@@ -131,6 +132,8 @@ FlashScreen ENDP
 UpdateGame PROC
 ; 每幀呼叫一次
 ;-----------------------------------------------------------------------------
+    LOCAL oldX:REAL8, oldY:REAL8
+
     ; ---- (1) 閃光倒數（過關後也要繼續淡出）----
     .IF g_flashFrames != 0
         dec  g_flashFrames
@@ -138,18 +141,72 @@ UpdateGame PROC
 
     ; ---- (2) 玩家操作（還沒過關才處理）----
     .IF g_won == 0
-        ; TODO(B)：對照 raycaster_v2.cpp 的 UpdateGame
-        ;   a. 記下舊位置 oldX、oldY
-        ;   b. INVOKE IsKeyDown, 'W'（或 VK_UP）
-        ;        按住 → moveDX = dirX * cMoveSpeed，moveDY = dirY * cMoveSpeed，INVOKE TryMove
-        ;   c. 'S' / VK_DOWN：同上，但乘上負號（可用 FCHS 變號）
-        ;   d. 'A' / VK_LEFT：INVOKE Rotate, -1
-        ;      'D' / VK_RIGHT：INVOKE Rotate, 1
-        ;   e. 走路晃動：位置有變，或 g_bobIndex 不是 BOB_STEPS/2 的倍數
-        ;        → g_bobIndex = (g_bobIndex + 1) AND (BOB_STEPS - 1)
+        fld  g_posX
+        fstp oldX
+        fld  g_posY
+        fstp oldY
+
+        INVOKE IsKeyDown, 'W'
+        .IF eax == 0
+            INVOKE IsKeyDown, VK_UP
+        .ENDIF
+        .IF eax != 0
+            INVOKE MoveAlongView, 1
+            cmp  g_won, 0               ; 前進碰到出口後，略過這一幀剩餘的操作
+            jne  SettleBob
+        .ENDIF
+
+        INVOKE IsKeyDown, 'S'
+        .IF eax == 0
+            INVOKE IsKeyDown, VK_DOWN
+        .ENDIF
+        .IF eax != 0
+            INVOKE MoveAlongView, -1
+            cmp  g_won, 0
+            jne  SettleBob
+        .ENDIF
+
+        INVOKE IsKeyDown, 'A'
+        .IF eax == 0
+            INVOKE IsKeyDown, VK_LEFT
+        .ENDIF
+        .IF eax != 0
+            INVOKE Rotate, -1
+        .ENDIF
+
+        INVOKE IsKeyDown, 'D'
+        .IF eax == 0
+            INVOKE IsKeyDown, VK_RIGHT
+        .ENDIF
+        .IF eax != 0
+            INVOKE Rotate, 1
+        .ENDIF
+
+        ; 碰撞、原地轉向和抵銷的移動按鍵都可能讓座標維持原值。
+        fld  g_posX
+        fcomp oldX
+        fnstsw ax
+        sahf
+        jne  AdvanceBob
+        fld  g_posY
+        fcomp oldY
+        fnstsw ax
+        sahf
+        jne  AdvanceBob
     .ENDIF
 
+SettleBob:
+    ; 停步或過關後，繼續走到目前半週期的終點（索引 0 或 16）。
+    test g_bobIndex, (BOB_STEPS / 2) - 1
+    jz   UpdateHorizon
+AdvanceBob:
+    mov  eax, g_bobIndex
+    inc  eax
+    and  eax, BOB_STEPS - 1
+    mov  g_bobIndex, eax
+
     ; ---- (3) 地平線 = 畫面中線 + 晃動量 ----
+UpdateHorizon:
     mov  eax, g_bobIndex
     mov  eax, g_bobTable[eax * 4]
     add  eax, SCREEN_H / 2
@@ -160,42 +217,158 @@ UpdateGame ENDP
 ;-----------------------------------------------------------------------------
 IsWalkable PROC cellX:SDWORD, cellY:SDWORD
 ; 某格能不能走進去？
+; 參數：cellX、cellY 是從 0 開始的地圖格座標
 ; 回傳：EAX = 1 可以（在地圖內且是 CELL_EMPTY）；0 不行
 ;-----------------------------------------------------------------------------
-    ; TODO(B)：
-    ;   1. 超出 0 ~ MAP_W-1 / 0 ~ MAP_H-1 → 回傳 0
-    ;   2. eax = cellY * MAP_W + cellX，讀 g_map[eax]
-    ;   3. 是 CELL_EMPTY 回傳 1，否則 0
+    ; 以無號數比較，負座標也會被判定為超出尺寸。
+    mov  ecx, cellX
+    cmp  ecx, MAP_W
+    jae  WalkBlocked
+    mov  edx, cellY
+    cmp  edx, MAP_H
+    jae  WalkBlocked
+
+    imul edx, edx, MAP_W
+    add  edx, ecx                       ; edx = cellY * MAP_W + cellX
+    xor  eax, eax
+    cmp  g_map[edx], CELL_EMPTY
+    sete al
+    ret
+
+WalkBlocked:
     xor  eax, eax
     ret
 IsWalkable ENDP
 
 ;-----------------------------------------------------------------------------
 Interact PROC cellX:SDWORD, cellY:SDWORD
-; 玩家撞到某格時的互動
+; 玩家碰到不可通行的格子時，依格子種類更新關卡狀態。
 ;-----------------------------------------------------------------------------
-    ; TODO(B)：對照 C++ 的 Interact
-    ;   CELL_KEY  → 該格改成 CELL_EMPTY、g_hasKey = 1
-    ;               INVOKE SetMessage, OFFSET szMsgKey
-    ;               INVOKE FlashScreen, FLASH_KEY_COLOR, FLASH_KEY_FRAMES
-    ;   CELL_DOOR → 有鑰匙：改成 CELL_EMPTY、訊息 szMsgOpen、白光
-    ;               沒鑰匙：訊息 szMsgLocked
-    ;   CELL_EXIT → 若 g_won == 0：g_won = 1、g_endTick = GetTickCount、綠光
+    mov  ecx, cellX
+    cmp  ecx, MAP_W
+    jae  InteractDone
+    mov  edx, cellY
+    cmp  edx, MAP_H
+    jae  InteractDone
+
+    imul edx, edx, MAP_W
+    add  edx, ecx
+    mov  al, g_map[edx]
+    .IF al == CELL_KEY
+        mov  g_map[edx], CELL_EMPTY
+        mov  g_hasKey, 1
+        INVOKE SetMessage, OFFSET szMsgKey
+        INVOKE FlashScreen, FLASH_KEY_COLOR, FLASH_KEY_FRAMES
+    .ELSEIF al == CELL_DOOR
+        .IF g_hasKey != 0
+            mov  g_map[edx], CELL_EMPTY
+            INVOKE SetMessage, OFFSET szMsgOpen
+            INVOKE FlashScreen, FLASH_DOOR_COLOR, FLASH_DOOR_FRAMES
+        .ELSE
+            INVOKE SetMessage, OFFSET szMsgLocked
+        .ENDIF
+    .ELSEIF al == CELL_EXIT
+        .IF g_won == 0
+            INVOKE GetTickCount
+            mov  g_endTick, eax
+            mov  g_won, 1
+            INVOKE FlashScreen, FLASH_WIN_COLOR, FLASH_WIN_FRAMES
+        .ENDIF
+    .ENDIF
+InteractDone:
     ret
 Interact ENDP
+
+;-----------------------------------------------------------------------------
+MoveAlongView PROC direction:SDWORD
+; direction = 1 時前進，-1 時後退。依面向計算位移後嘗試移動。
+;-----------------------------------------------------------------------------
+    fild direction
+    fmul cMoveSpeed
+    fld  st(0)
+    fmul g_dirX
+    fstp moveDX
+    fmul g_dirY
+    fstp moveDY
+    INVOKE TryMove
+    ret
+MoveAlongView ENDP
 
 ;-----------------------------------------------------------------------------
 TryMove PROC
 ; 依 moveDX、moveDY 移動玩家；x、y 分開檢查碰撞（可以貼著牆滑行）
 ;-----------------------------------------------------------------------------
-    ; TODO(B)：對照 C++ 的 TryMove
-    ;   X 方向（moveDX != 0 時）：
-    ;     nx = posX + moveDX
-    ;     檢查格 cx = (int)(nx + (moveDX > 0 ? cRadius : -cRadius))，cy = (int)posY
-    ;     可走 → posX = nx；不可走 → INVOKE Interact, cx, cy
-    ;   Y 方向同理
-    ;   提示：座標一定是正數，所以「無條件捨去」可以用 fistp 前先減 0.5，
-    ;         或暫時把 FPU 捨入模式改成「截斷」（fnstcw / fldcw）
+    LOCAL nextPos:REAL8, probePos:REAL8, cellX:SDWORD, cellY:SDWORD
+    LOCAL savedCW:WORD, truncateCW:WORD
+
+    fnstcw savedCW
+    mov  ax, savedCW
+    or   ax, 0C00h                      ; RC 位元都設為 1，讓 FISTP 向零截斷
+    mov  truncateCW, ax
+
+    fld  moveDX
+    ftst
+    fnstsw ax
+    sahf
+    je   SkipX
+    fadd g_posX
+    fstp nextPos
+    fld  cRadius
+    ja   ProbeX
+    fchs                                ; 向左移動時檢查玩家左緣
+ProbeX:
+    fadd nextPos
+    fstp probePos                       ; 比照原型，先把探測座標存為雙精度
+    fldcw truncateCW
+    fld  probePos
+    fistp cellX
+    fld  g_posY
+    fistp cellY
+    fldcw savedCW
+    INVOKE IsWalkable, cellX, cellY
+    .IF eax != 0
+        fld  nextPos
+        fstp g_posX
+    .ELSE
+        INVOKE Interact, cellX, cellY
+        .IF g_won != 0                  ; X 方向碰到出口時，當幀立即停止移動
+            ret
+        .ENDIF
+    .ENDIF
+    jmp  MoveY
+SkipX:
+    fstp st(0)
+
+MoveY:
+    fld  moveDY
+    ftst
+    fnstsw ax
+    sahf
+    je   SkipY
+    fadd g_posY
+    fstp nextPos
+    fld  cRadius
+    ja   ProbeY
+    fchs                                ; 向上移動時檢查玩家上緣
+ProbeY:
+    fadd nextPos
+    fstp probePos
+    fldcw truncateCW
+    fld  g_posX                         ; Y 碰撞使用 X 階段更新後的位置
+    fistp cellX
+    fld  probePos
+    fistp cellY
+    fldcw savedCW
+    INVOKE IsWalkable, cellX, cellY
+    .IF eax != 0
+        fld  nextPos
+        fstp g_posY
+    .ELSE
+        INVOKE Interact, cellX, cellY
+    .ENDIF
+    ret
+SkipY:
+    fstp st(0)
     ret
 TryMove ENDP
 
@@ -205,8 +378,39 @@ Rotate PROC dirSign:SDWORD
 ;   x' = x * cos - y * sin
 ;   y' = x * sin + y * cos      （左轉時 sin 用負值）
 ;-----------------------------------------------------------------------------
-    ; TODO(B)：對照 C++ 的 Rotate，用 cRotCos、cRotSin
+    LOCAL signedSin:REAL8
+
+    fild dirSign
+    fmul cRotSin
+    fstp signedSin
+    INVOKE RotateVector, ADDR g_dirX, ADDR g_dirY, ADDR signedSin
+    INVOKE RotateVector, ADDR g_planeX, ADDR g_planeY, ADDR signedSin
     ret
 Rotate ENDP
+
+;-----------------------------------------------------------------------------
+RotateVector PROC pX:PTR REAL8, pY:PTR REAL8, pSin:PTR REAL8
+; 就地旋轉向量。先算完兩個新分量，再覆寫原本的 X、Y。
+;-----------------------------------------------------------------------------
+    mov  eax, pX
+    mov  ecx, pY
+    mov  edx, pSin
+
+    fld  REAL8 PTR [eax]
+    fmul REAL8 PTR [edx]
+    fld  REAL8 PTR [ecx]
+    fmul cRotCos
+    faddp st(1), st(0)                  ; y' = x * sin + y * cos
+
+    fld  REAL8 PTR [eax]
+    fmul cRotCos
+    fld  REAL8 PTR [ecx]
+    fmul REAL8 PTR [edx]
+    fsubp st(1), st(0)                  ; x' = x * cos - y * sin
+
+    fstp REAL8 PTR [eax]
+    fstp REAL8 PTR [ecx]
+    ret
+RotateVector ENDP
 
 END

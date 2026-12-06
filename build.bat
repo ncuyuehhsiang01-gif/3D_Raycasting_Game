@@ -11,6 +11,7 @@ REM  Toolchain location:
 REM    Set the KIT variable below, or set an environment variable KIT
 REM    before running. KIT must contain ML.EXE, LINK.EXE, Irvine32.inc,
 REM    Irvine32.lib, Kernel32.lib and User32.lib.
+REM    If the course linker fails, try the installed Visual Studio x86 linker.
 REM ===========================================================================
 setlocal
 
@@ -43,10 +44,27 @@ for %%M in (%MODULES%) do (
 )
 
 REM ---- link ----
+set "LINK_OBJECTS=build\data.obj build\level.obj build\main.obj build\gdi.obj build\draw.obj build\game.obj build\render.obj build\textures.obj build\effects.obj"
 echo [LINK] build\raycaster.exe
-LINK /NOLOGO /INCREMENTAL:no /DEBUG /SUBSYSTEM:console /ENTRY:start /OUT:build\raycaster.exe build\data.obj build\level.obj build\main.obj build\gdi.obj build\draw.obj build\game.obj build\render.obj build\textures.obj build\effects.obj "%KIT%\Kernel32.lib" "%KIT%\Irvine32.lib" "%KIT%\User32.lib"
+"%KIT%\LINK.EXE" /NOLOGO /INCREMENTAL:no /DEBUG /SUBSYSTEM:console /ENTRY:start /OUT:build\raycaster.exe %LINK_OBJECTS% "%KIT%\Kernel32.lib" "%KIT%\Irvine32.lib" "%KIT%\User32.lib"
+if not errorlevel 1 goto link_ok
+
+set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
+set "VS_LINK="
+if exist "%VSWHERE%" (
+    for /f "usebackq delims=" %%L in (`"%VSWHERE%" -latest -products * -find VC\Tools\MSVC\**\bin\Hostx64\x86\link.exe`) do if not defined VS_LINK set "VS_LINK=%%L"
+)
+if not defined VS_LINK (
+    echo [ERROR] The course linker failed and no Visual Studio x86 linker was found.
+    goto fail
+)
+
+echo [LINK] Retrying with the Visual Studio x86 linker
+REM The course objects do not contain modern SafeSEH metadata.
+"%VS_LINK%" /NOLOGO /INCREMENTAL:no /DEBUG /MACHINE:X86 /SAFESEH:NO /SUBSYSTEM:console /ENTRY:start /OUT:build\raycaster.exe %LINK_OBJECTS% "%KIT%\Kernel32.lib" "%KIT%\Irvine32.lib" "%KIT%\User32.lib"
 if errorlevel 1 goto fail
 
+:link_ok
 echo.
 echo [OK] build\raycaster.exe
 if /i "%~1"=="run" start "" "build\raycaster.exe"
