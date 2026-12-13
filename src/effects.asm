@@ -6,9 +6,8 @@ TITLE effects.asm - post-processing and minimap
 ;  對應 C++ 原型（raycaster_v2.cpp）：PostProcess、RenderMinimap
 ;
 ;  目前狀態：
-;      [完成] RenderMinimap：地圖格子、玩家位置、面向
-;      [待寫] RenderMinimap 的光線（要等 RenderWalls 填好 g_hitX / g_hitY）
-;      [待寫] PostProcess
+;      [完成] PostProcess：套用 g_vignette 暗角與事件閃光
+;      [完成] RenderMinimap：地圖格子、玩家位置、面向、每 8 欄視線光線
 ;
 ;  主迴圈順序是 PostProcess → RenderMinimap，所以小地圖不會被暗角弄暗。
 ; =============================================================================
@@ -34,19 +33,47 @@ cDirLen     REAL8 6.0                   ; 面向線長度（像素）
 PostProcess PROC USES ebx esi edi
 ; 對整個畫面做：暗角（乘上 g_vignette）＋ 閃光（混入 g_flashColor）
 ;-----------------------------------------------------------------------------
-    ; TODO(D)：對照 C++ 的 PostProcess
-    ;   flashW = g_flashFrames > 0 ? 120 * g_flashFrames / g_flashTotal : 0
-    ;   每個像素 i = 0 ~ SCREEN_PIXELS-1：
-    ;     c = ColorShade(g_frame[i], g_vignette[i])     ← g_vignette 是 WORD 陣列
-    ;     若 flashW != 0：c = ColorMix(c, g_flashColor, flashW)
-    ;     g_frame[i] = c
-    ;   提示：esi 指向 g_frame、edi 指向 g_vignette，每次各自前進 4 和 2 bytes
+    LOCAL flashW:SDWORD
+
+    ; flashW = (g_flashFrames > 0 && g_flashTotal > 0) ? 120 * g_flashFrames / g_flashTotal : 0
+    xor  eax, eax
+    mov  ecx, g_flashFrames
+    test ecx, ecx
+    jle  FlashReady
+    mov  edx, g_flashTotal
+    test edx, edx
+    jle  FlashReady
+    imul eax, ecx, 120
+    cdq
+    idiv g_flashTotal
+FlashReady:
+    mov  flashW, eax
+
+    mov  esi, OFFSET g_frame            ; 來源/目的像素緩衝區 (DWORD)
+    mov  edi, OFFSET g_vignette         ; 暗角權重表 (WORD)
+    mov  ebx, SCREEN_PIXELS             ; 總像素數 (320 * 200)
+
+PixLoop:
+    movzx edx, WORD PTR [edi]           ; 讀取該像素暗角權重 (0~256)
+    INVOKE ColorShade, DWORD PTR [esi], edx
+
+    mov  edx, flashW
+    test edx, edx
+    jz   StorePix
+    INVOKE ColorMix, eax, g_flashColor, edx
+
+StorePix:
+    mov  [esi], eax
+    add  esi, 4
+    add  edi, 2
+    dec  ebx
+    jnz  PixLoop
     ret
 PostProcess ENDP
 
 ;-----------------------------------------------------------------------------
 RenderMinimap PROC USES ebx esi edi
-; 左上角小地圖：每格 MM_CS x MM_CS 像素
+; 左上角小地圖：每格 MM_CS x MM_CS 像素，並畫出視線光線
 ;-----------------------------------------------------------------------------
     LOCAL px:SDWORD, py:SDWORD, ex:SDWORD, ey:SDWORD
 
@@ -93,10 +120,23 @@ DrawCell:
     fistp py
     add  py, MM_OY
 
-    ; ---- 光線 ----
-    ; TODO(D)：等 RenderWalls 完成後，每 8 欄畫一條：
-    ;   終點 = MM_OX + g_hitX[x] * MM_CS / 256（g_hitX 是「格 x 256」，所以 SAR 6 即可）
-    ;   INVOKE Draw_Line, px, py, 終點x, 終點y, 0807830h
+    ; ---- 光線（每 8 欄畫一條，顯示當前視野扇形）----
+    xor  esi, esi                       ; esi = 畫面欄索引 x (0 ~ SCREEN_W-1)
+RayLoop:
+    mov  eax, g_hitX[esi * 4]           ; g_hitX 為「格 * 256」
+    sar  eax, 6                         ; 乘以 MM_CS(4) 再除以 256 等同 SAR 6
+    add  eax, MM_OX
+    mov  ex, eax
+
+    mov  eax, g_hitY[esi * 4]
+    sar  eax, 6
+    add  eax, MM_OY
+    mov  ey, eax
+
+    INVOKE Draw_Line, px, py, ex, ey, 0807830h
+    add  esi, 8
+    cmp  esi, SCREEN_W
+    jl   RayLoop
 
     ; ---- 面向（白線）----
     fld  g_dirX
