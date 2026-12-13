@@ -6,8 +6,10 @@ TITLE main.asm - entry point, window, main loop
 ;  對應 C++ 原型：WinMain、WndProc
 ;
 ;  主迴圈每一幀的順序（改順序前先跟大家討論）：
-;      [Ui_Update] → UpdateGame → RenderBackground → RenderWalls → PostProcess
-;      → [Ui_DimScreen] → RenderMinimap → Gfx_Present
+;      [Ui_Update] → UpdateGame → [Monster_Update] → RenderBackground → RenderWalls
+;      → [RenderMonster] → PostProcess → [Ui_DimScreen] → RenderMinimap → Gfx_Present
+;  [extra] RenderMonster 放在 RenderWalls 之後（要用到 g_zBuffer）、PostProcess 之前
+;          （怪物也會被暗角和閃光影響）。
 ;  [extra] Ui_Update 在開場畫面 / 暫停時回傳 0，這一幀就不執行 UpdateGame；
 ;          開場畫面不畫小地圖。
 ;
@@ -153,9 +155,11 @@ DoFrame:
     INVOKE Ui_Update                            ; [extra] 開場 / 暫停時回傳 0
     .IF eax != 0
         INVOKE UpdateGame
+        INVOKE Monster_Update                   ; [extra] 怪物 AI、閃光燈、被抓判定
     .ENDIF
     INVOKE RenderBackground
     INVOKE RenderWalls
+    INVOKE RenderMonster                        ; [extra] 怪物 sprite（用 RenderWalls 填好的 g_zBuffer）
     INVOKE PostProcess
     INVOKE Ui_DimScreen                         ; [extra] 開場 / 暫停時畫面變暗
     .IF g_gameState != STATE_TITLE              ; [extra] 開場畫面不畫小地圖

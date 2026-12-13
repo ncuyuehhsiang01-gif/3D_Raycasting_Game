@@ -17,11 +17,11 @@
 ## 待辦
 
 ### B — game.asm
-- [ ] `IsWalkable`
-- [ ] `Rotate`（左右轉，dir 和 plane 一起轉）
-- [ ] `TryMove`（x、y 分開檢查碰撞）
-- [ ] `Interact`（撿鑰匙、開門、過關、閃光、訊息）
-- [ ] `UpdateGame`：讀鍵盤、呼叫上面的副程式、走路晃動
+- [x] `IsWalkable`
+- [x] `Rotate`（左右轉，dir 和 plane 一起轉）
+- [x] `TryMove`（x、y 分開檢查碰撞）
+- [x] `Interact`（撿鑰匙、開門、過關、閃光、訊息）
+- [x] `UpdateGame`：讀鍵盤、呼叫上面的副程式、走路晃動
 
 ### C — render.asm
 - [x] `RenderWalls` 第 (1)~(7) 步：先用單色畫出牆的形狀
@@ -29,16 +29,17 @@
 - [x] 第 (8)~(10) 步：貼圖、南北向牆面變暗、霧
 
 ### D — textures.asm、effects.asm
-- [ ] `PostProcess`（暗角＋閃光）
-- [ ] `GenVignette`
-- [ ] `GenBrick`、`GenStone`、`GenDoor`、`GenExit`、`GenKey`
-- [ ] `RenderMinimap` 加上光線
+- [x] `PostProcess`（暗角＋閃光）
+- [x] `GenVignette`
+- [x] `GenBrick`、`GenStone`、`GenDoor`、`GenExit`、`GenKey`
+- [x] `RenderMinimap` 加上光線
 
 ### A — 整合
 - [ ] 每週合併各分支，確認 `main` 可建置、可執行
 - [ ] 書面報告大綱與整合
 - [ ] demo 腳本（展示順序、誰講哪一段）
-- [ ] （時間允許）第二關、音效、開場畫面
+- [x] 開場畫面、暫停、展示模式（1/2/3）、最佳紀錄、音效
+- [x] 黑武士怪物（BFS 追蹤、閃光燈、sprite + z-buffer）、通道塌陷
 
 ## 建議時程
 

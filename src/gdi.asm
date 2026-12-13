@@ -153,9 +153,11 @@ szPaused    BYTE "PAUSED", 0
 szResume    BYTE "Press P to resume   R to restart", 0
 szTitle1    BYTE "3D RAYCASTING ESCAPE", 0
 szTitle2    BYTE "x86 Assembly (MASM) Final Project", 0
-szHelp1     BYTE "W/S  Move    A/D  Turn    P  Pause    R  Restart", 0
+szHelp1     BYTE "W/S Move   A/D Turn   SPACE Flashlight   P Pause   R Restart", 0
 szHelp2     BYTE "1/2/3  Texture/Fog/Vignette    Tab  Debug    Esc  Quit", 0
-szGoal      BYTE "Find the KEY, open the DOOR, reach the EXIT!", 0
+szGoal      BYTE "Get the KEY, escape the SAMURAI, reach the EXIT!", 0
+szFlashReady BYTE "FLASH: READY", 0                   ; [extra] 閃光燈狀態
+fmtFlashCD  BYTE "FLASH: %d.%d s", 0
 szPressKey  BYTE "- Press ENTER to start -", 0
 hudBuf      BYTE 128 DUP(0)
 
@@ -308,6 +310,20 @@ DrawHud PROC USES ebx esi edi
     INVOKE HudText, 12, WIN_H - 34, ADDR hudBuf, esi
     INVOKE FormatBest
     INVOKE HudText, 420, WIN_H - 34, ADDR bestBuf, HUD_LIGHT
+
+    ; ---- [extra] 閃光燈：可以用就顯示 READY，否則顯示剩幾秒 ----
+    .IF g_flashCD == 0
+        INVOKE HudText, 650, WIN_H - 34, ADDR szFlashReady, HUD_GOLD
+    .ELSE
+        mov  eax, g_flashCD             ; 剩餘幀數 → 毫秒 = 幀數 * 1000 / FRAMES_PER_SEC
+        imul eax, eax, 1000
+        xor  edx, edx
+        mov  ecx, FRAMES_PER_SEC
+        div  ecx
+        INVOKE SplitMs, eax
+        INVOKE wsprintf, ADDR hudBuf, ADDR fmtFlashCD, eax, edx
+        INVOKE HudText, 650, WIN_H - 34, ADDR hudBuf, HUD_LIGHT
+    .ENDIF
 
     ; ---- 上方：暫時訊息（MSG_SHOW_MS 毫秒內才顯示）----
     .IF g_msgPtr != 0

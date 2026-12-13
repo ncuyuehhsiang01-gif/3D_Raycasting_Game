@@ -6,7 +6,7 @@ TITLE ui.asm - game flow: title screen, pause, presentation toggles
 ;
 ;  遊戲狀態 g_gameState：
 ;
-;      STATE_TITLE --Enter/Space--> STATE_PLAY <--P--> STATE_PAUSE
+;      STATE_TITLE ----Enter----> STATE_PLAY <--P--> STATE_PAUSE
 ;                                     |   ^                 |
 ;                                     +-R-+ <------R--------+
 ;
@@ -112,8 +112,8 @@ Ui_OnKey PROC vk:DWORD, keyFlags:DWORD
     ; ---- 依目前狀態處理 ----
     mov  edx, g_gameState
     .IF edx == STATE_TITLE
-        .IF (eax == VK_RETURN) || (eax == VK_SPACE)
-            INVOKE StartGame            ; Enter / 空白鍵：開始
+        .IF eax == VK_RETURN
+            INVOKE StartGame            ; Enter：開始（空白鍵保留給閃光燈，避免一開局就誤觸）
         .ENDIF
 
     .ELSEIF edx == STATE_PLAY

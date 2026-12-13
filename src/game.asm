@@ -23,12 +23,13 @@ TITLE game.asm - game logic: init, input, movement, interaction
 INCLUDE raycaster.inc
 
 ; 這個檔案自己用的副程式
-IsWalkable  PROTO, cellX:SDWORD, cellY:SDWORD
+; IsWalkable 的 PROTO 已移到 raycaster.inc（[extra] 怪物也要用）
 Interact    PROTO, cellX:SDWORD, cellY:SDWORD
 MoveAlongView PROTO, direction:SDWORD
 TryMove     PROTO
 Rotate      PROTO, dirSign:SDWORD
 RotateVector PROTO, pX:PTR REAL8, pY:PTR REAL8, pSin:PTR REAL8
+CollapsePassages PROTO                  ; [extra] 拿到鑰匙時封路
 
 ; ============================================================================
 .data
@@ -45,8 +46,8 @@ moveDX      REAL8 0.0
 moveDY      REAL8 0.0
 
 ; --- 畫面訊息 ---
-szMsgStart  BYTE "Find the KEY, open the DOOR, reach the EXIT!", 0
-szMsgKey    BYTE "Got the KEY! Now find the door.", 0
+szMsgStart  BYTE "Find the KEY and ESCAPE. Beware the SAMURAI!", 0    ; [extra] 提醒有怪物
+szMsgKey    BYTE "Got the KEY! The tunnels collapsed behind you...", 0  ; [extra] 通道塌陷
 szMsgOpen   BYTE "The door is open!", 0
 szMsgLocked BYTE "The door is locked. You need a key.", 0
 
@@ -102,6 +103,7 @@ CopyLoop:
     mov  g_startTick, eax
     mov  g_endTick, 0
     INVOKE SetMessage, OFFSET szMsgStart
+    INVOKE Monster_Init                 ; [extra] 怪物回到出生點，清除定身、閃光燈冷卻、無敵
     ret
 InitGame ENDP
 
@@ -260,6 +262,7 @@ Interact PROC cellX:SDWORD, cellY:SDWORD
         INVOKE SetMessage, OFFSET szMsgKey
         INVOKE FlashScreen, FLASH_KEY_COLOR, FLASH_KEY_FRAMES
         INVOKE Sound_Play, SND_KEY      ; [extra] 音效
+        INVOKE CollapsePassages         ; [extra] 通道塌陷：封住左右兩條回頭路
     .ELSEIF al == CELL_DOOR
         .IF g_hasKey != 0
             mov  g_map[edx], CELL_EMPTY
@@ -416,5 +419,35 @@ RotateVector PROC pX:PTR REAL8, pY:PTR REAL8, pSin:PTR REAL8
     fstp REAL8 PTR [ecx]
     ret
 RotateVector ENDP
+
+;-----------------------------------------------------------------------------
+CollapsePassages PROC USES ebx
+; [extra] 拿到鑰匙時，把 g_sealCells（level.asm）列出的格子改成石牆。
+; 封路格的選擇已用 BFS 驗證過：封住後從鑰匙還是走得到木門和出口。
+; 怪物剛好站在某一格時那一格不封（否則怪物會卡在牆裡）；少封一格只會多一條路。
+; 玩家撿鑰匙時一定在鑰匙旁邊，離封路格至少 3 格，不會被封在牆裡。
+;-----------------------------------------------------------------------------
+    LOCAL monCX:SDWORD, monCY:SDWORD
+
+    INVOKE PointCell, OFFSET g_monX, OFFSET g_monY
+    mov  monCX, eax
+    mov  monCY, edx
+
+    xor  ebx, ebx                       ; ebx = 第幾個封路格
+SealLoop:
+    movzx eax, g_sealCells[ebx * 2]     ; x
+    movzx edx, g_sealCells[ebx * 2 + 1] ; y
+    .IF (eax != monCX) || (edx != monCY)
+        imul edx, edx, MAP_W
+        add  edx, eax
+        mov  g_map[edx], CELL_STONE
+    .ENDIF
+    inc  ebx
+    cmp  ebx, SEAL_COUNT
+    jl   SealLoop
+
+    INVOKE Monster_Retarget             ; 地圖變了，怪物重新找路（避免往剛封住的格子走）
+    ret
+CollapsePassages ENDP
 
 END

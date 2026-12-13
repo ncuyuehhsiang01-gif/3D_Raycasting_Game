@@ -57,7 +57,8 @@ TEX_SIZE        EQU 64                  ; 64 x 64
 TEX_SHIFT       EQU 6                   ; 2^6 = 64，用 SHL/SHR 代替乘除
 TEX_MASK        EQU TEX_SIZE - 1
 TEX_PIXELS      EQU TEX_SIZE * TEX_SIZE
-NUM_TEX         EQU 5                   ; 第 (格子種類 - 1) 張貼圖
+NUM_TEX         EQU 6                   ; 第 (格子種類 - 1) 張貼圖；[extra] 第 6 張是怪物
+TEX_MONSTER     EQU 5                   ; [extra] 怪物貼圖的編號（不是地圖格子，只給 RenderMonster 用）
 
 ; --- 走路晃動 ---
 BOB_STEPS       EQU 32                  ; 一個晃動週期幾步
@@ -69,6 +70,8 @@ FOG_MAX         EQU 230                 ; 霧的最大權重（0~256）
 CEIL_COLOR      EQU 02E2A3Ah            ; 天花板
 FLOOR_COLOR     EQU 04A4034h            ; 地板
 COLOR_MAGENTA   EQU 0FF00FFh            ; 「出錯了」的顏色，看到它就知道哪裡沒寫好
+                                        ; [extra] 在怪物貼圖裡代表「透明」，RenderMonster 會跳過
+COLOR_EYE       EQU 0FF2A20h            ; [extra] 怪物紅眼：RenderMonster 不對這個顏色加霧（發光效果）
 
 ; --- HUD 文字顏色（GDI 的 COLORREF 格式是 00BBGGRRh，跟像素緩衝區相反！）---
 HUD_BLACK       EQU 0000000h
@@ -97,6 +100,14 @@ SND_DOOR        EQU 1                   ; 開門
 SND_WIN         EQU 2                   ; 過關
 SND_PAUSE       EQU 3                   ; 暫停
 SND_RESUME      EQU 4                   ; 繼續
+SND_FLASH       EQU 5                   ; [extra] 閃光燈
+SND_CAUGHT      EQU 6                   ; [extra] 被怪物抓到
+
+; --- [extra] 怪物與閃光燈 ---
+FRAMES_PER_SEC  EQU 64                  ; 主迴圈約 64 FPS（FRAME_MS = 15），計時器用「幀數」計算
+FLASH_CD_FRAMES EQU 5 * FRAMES_PER_SEC  ; 閃光燈冷卻 5 秒
+STUN_FRAMES     EQU 3 * FRAMES_PER_SEC  ; 怪物被閃到後定身 3 秒
+INVULN_FRAMES   EQU 2 * FRAMES_PER_SEC  ; 被抓後無敵 2 秒（避免連續被抓）
 
 ; ============================================================================
 ; [3] 全域變數（定義在 data.asm / level.asm）
@@ -154,6 +165,23 @@ EXTERNDEF g_fxVignette:DWORD            ; 展示開關：1 = 暗角，0 = 無暗
 EXTERNDEF g_bestTime:DWORD              ; 最佳紀錄（毫秒，0 = 還沒有紀錄）
 EXTERNDEF g_newRecord:DWORD             ; 這次過關是否破紀錄（1 / 0）
 
+; --- [extra] 怪物（黑武士）與閃光燈 ---
+EXTERNDEF g_zBuffer:REAL8               ; 每一欄牆的垂直距離 perpDist（RenderWalls 寫入，RenderMonster 判斷遮擋）
+EXTERNDEF g_monX:REAL8                  ; 怪物位置（單位：格）
+EXTERNDEF g_monY:REAL8
+EXTERNDEF g_monStun:DWORD               ; 定身剩幾幀（0 = 可以行動）
+EXTERNDEF g_monChasing:DWORD            ; 1 = 追蹤玩家中，0 = 巡邏中（小地圖用來換顏色）
+EXTERNDEF g_flashCD:DWORD               ; 閃光燈冷卻剩幾幀（0 = 可以使用）
+EXTERNDEF g_invuln:DWORD                ; 玩家無敵剩幾幀（被抓後）
+
+; --- [extra] 關卡的怪物與封路資料（定義在 level.asm）---
+EXTERNDEF g_monSpawnX:REAL8             ; 怪物出生點
+EXTERNDEF g_monSpawnY:REAL8
+EXTERNDEF g_patrolCells:BYTE            ; 巡邏點 (x, y) 清單，每點 2 bytes
+PATROL_COUNT    EQU 4
+EXTERNDEF g_sealCells:BYTE              ; 拿到鑰匙時要封住的格子 (x, y) 清單，每格 2 bytes
+SEAL_COUNT      EQU 2
+
 ; ============================================================================
 ; [4] 各模組公開的副程式
 ; ============================================================================
@@ -178,6 +206,7 @@ ColorMix        PROTO, c1:DWORD, c2:DWORD, w:DWORD      ; EAX = c1、c2 混合�
 ; ---------- game.asm（遊戲邏輯）----------
 InitGame        PROTO                   ; 載入關卡、重設玩家與狀態（開始 / 按 R）
 UpdateGame      PROTO                   ; 每幀：讀鍵盤、移動、互動、更新效果狀態
+IsWalkable      PROTO, cellX:SDWORD, cellY:SDWORD       ; [extra] 改為公開（怪物也要用）：EAX = 1 可走 / 0 不行
 SetMessage      PROTO, pText:DWORD      ; 顯示一則畫面訊息（約 2 秒）
 FlashScreen     PROTO, color:DWORD, frames:DWORD        ; 觸發畫面閃光
 
@@ -206,3 +235,10 @@ Record_Submit   PROTO                   ; 過關時呼叫：比較、更新 g_be
 ; ---------- [extra] sound.asm（音效）----------
 Sound_Init      PROTO                   ; 動態載入 winmm.dll、組出音效檔路徑（失敗就靜音，不影響遊戲）
 Sound_Play      PROTO, soundId:DWORD    ; 非同步播放 SND_KEY / SND_DOOR / SND_WIN / SND_PAUSE / SND_RESUME
+
+; ---------- [extra] monster.asm（黑武士：AI、閃光燈、繪製）----------
+Monster_Init    PROTO                   ; 重設怪物、定身、閃光燈冷卻、無敵（InitGame 呼叫）
+Monster_Update  PROTO                   ; 每幀：閃光燈、巡邏 / 追蹤（BFS）、被抓判定
+RenderMonster   PROTO                   ; 把怪物畫成面向鏡頭的 sprite（在 RenderWalls 之後）
+Monster_Retarget PROTO                  ; 目標改成怪物目前所在格（擊退、通道塌陷後呼叫）
+PointCell       PROTO, pX:DWORD, pY:DWORD               ; pX、pY 指向 REAL8 座標：EAX = (int)X、EDX = (int)Y

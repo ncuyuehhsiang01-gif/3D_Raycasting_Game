@@ -36,7 +36,7 @@ cd /d "%~dp0"
 if not exist build mkdir build
 
 REM ---- assemble every module (order does not matter) ----
-set MODULES=data level main gdi draw game render textures effects ui record sound
+set MODULES=data level main gdi draw game render textures effects ui record sound monster
 for %%M in (%MODULES%) do (
     echo [ASM] src\%%M.asm
     ML /nologo /c /coff /Zi /Iinclude /I"%KIT%" /Fobuild\%%M.obj /Flbuild\%%M.lst src\%%M.asm
@@ -44,7 +44,7 @@ for %%M in (%MODULES%) do (
 )
 
 REM ---- link ----
-set "LINK_OBJECTS=build\data.obj build\level.obj build\main.obj build\gdi.obj build\draw.obj build\game.obj build\render.obj build\textures.obj build\effects.obj build\ui.obj build\record.obj build\sound.obj"
+set "LINK_OBJECTS=build\data.obj build\level.obj build\main.obj build\gdi.obj build\draw.obj build\game.obj build\render.obj build\textures.obj build\effects.obj build\ui.obj build\record.obj build\sound.obj build\monster.obj"
 echo [LINK] build\raycaster.exe
 "%KIT%\LINK.EXE" /NOLOGO /INCREMENTAL:no /DEBUG /SUBSYSTEM:console /ENTRY:start /OUT:build\raycaster.exe %LINK_OBJECTS% "%KIT%\Kernel32.lib" "%KIT%\Irvine32.lib" "%KIT%\User32.lib"
 if not errorlevel 1 goto link_ok

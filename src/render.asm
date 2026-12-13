@@ -386,6 +386,12 @@ PerpClamp:
 PerpOk:
     fstp perpDist
 
+    ; [extra] z-buffer: remember this column's wall distance, so RenderMonster can
+    ;         hide the parts of the monster that are behind a wall
+    mov  ecx, colX
+    fld  perpDist
+    fstp g_zBuffer[ecx*8]
+
     ; collision point = pos + perpDist * rayDir, saved as cells * 256 for the minimap
     mov  ecx, colX                      ; ecx = array index (4 bytes each)
     fld  perpDist

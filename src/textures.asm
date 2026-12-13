@@ -28,6 +28,7 @@ GenDoor     PROTO, pTex:DWORD
 GenExit     PROTO, pTex:DWORD
 GenKey      PROTO, pTex:DWORD
 GenVignette PROTO
+GenMonster  PROTO, pTex:DWORD             ; [extra] 第 6 張：怪物（黑武士）
 
 ; ============================================================================
 .data
@@ -43,6 +44,19 @@ cVigSlope   REAL8 0.5                   ; 暗角衰減係數
 cVigMin     REAL8 0.35                  ; 四角最低亮度比例
 cOne        REAL8 1.0
 cScale256   REAL8 256.0
+
+; --- [extra] 怪物貼圖：像素畫（include/samurai.inc）與它的調色盤 ---
+INCLUDE samurai.inc
+monPalChars     BYTE ".KkgwrGR"                     ; 像素畫用到的字元
+monPalColors    DWORD COLOR_MAGENTA                 ; .  透明
+                DWORD 016161Ch                      ; K  黑色盔甲
+                DWORD 02A2A34h                      ; k  深灰盔甲板
+                DWORD 05C5C6Ch                      ; g  鋼鐵反光
+                DWORD 0D0D4E0h                      ; w  刀身
+                DWORD 08A1818h                      ; r  紅色綁繩
+                DWORD 0D4A838h                      ; G  金色
+                DWORD COLOR_EYE                     ; R  紅眼（發光）
+MON_PAL_COUNT = 8
 
 ; ============================================================================
 .code
@@ -62,6 +76,8 @@ InitTables PROC USES esi edi ebx
     INVOKE GenExit, esi
     add  esi, TEX_PIXELS * 4
     INVOKE GenKey, esi
+    add  esi, TEX_PIXELS * 4
+    INVOKE GenMonster, esi              ; [extra] 第 6 張：怪物
 
     ; ---- 暗角表（中央 256、四角約 90）----
     INVOKE GenVignette
@@ -864,4 +880,34 @@ VigStore:
     ret
 GenVignette ENDP
 
-END
+;-----------------------------------------------------------------------------
+GenMonster PROC USES ebx esi edi, pTex:DWORD
+; [extra] 怪物貼圖：把 samuraiArt 的每個字元查調色盤，轉成 00RRGGBBh 顏色
+; 不在調色盤裡的字元當成透明（COLOR_MAGENTA）
+;-----------------------------------------------------------------------------
+    mov  edi, pTex
+    mov  esi, OFFSET samuraiArt
+    mov  ecx, TEX_PIXELS
+MonPixel:
+    mov  al, [esi]                      ; 這個像素的字元
+    xor  ebx, ebx
+MonFindPal:
+    cmp  al, monPalChars[ebx]
+    je   MonFound
+    inc  ebx
+    cmp  ebx, MON_PAL_COUNT
+    jb   MonFindPal
+    mov  edx, COLOR_MAGENTA             ; 找不到：透明
+    jmp  MonStore
+MonFound:
+    mov  edx, monPalColors[ebx * 4]
+MonStore:
+    mov  [edi], edx
+    add  edi, 4
+    inc  esi
+    dec  ecx
+    jnz  MonPixel
+    ret
+GenMonster ENDP
+
+END

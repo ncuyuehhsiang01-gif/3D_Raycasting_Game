@@ -45,6 +45,14 @@ g_fxVignette    DWORD 1
 g_bestTime      DWORD 0
 g_newRecord     DWORD 0
 
+; --- [extra] 怪物與閃光燈（Monster_Init 會重設）---
+g_monX          REAL8 12.5
+g_monY          REAL8 5.5
+g_monStun       DWORD 0
+g_monChasing    DWORD 0
+g_flashCD       DWORD 0
+g_invuln        DWORD 0
+
 ; ============================================================================
 ;  沒有初始值的大陣列（放在 .data? 不會讓 .exe 變大）
 ; ============================================================================
@@ -58,5 +66,7 @@ g_bobTable      SDWORD BOB_STEPS DUP(?)                 ; 晃動表
 g_hitX          SDWORD SCREEN_W DUP(?)                  ; 光線撞擊點（格 x 256）
 g_hitY          SDWORD SCREEN_W DUP(?)
 g_map           BYTE  MAP_W * MAP_H DUP(?)              ; 執行中的地圖
+ALIGN 4
+g_zBuffer       REAL8 SCREEN_W DUP(?)                   ; [extra] 每一欄牆的距離（給怪物判斷遮擋）
 
 END

@@ -65,6 +65,18 @@ def noise(dur, vol=0.5, decay=40.0, seed=1):
     return [rng.uniform(-1, 1) * math.exp(-decay * i / RATE) * vol for i in range(n)]
 
 
+def rumble(dur, vol=0.5, decay=3.0, seed=3, smooth=0.04):
+    """低沉的隆隆聲：雜訊經過一階低通濾波（smooth 越小越低沉）"""
+    rng = random.Random(seed)
+    n = int(dur * RATE)
+    out, y = [], 0.0
+    for i in range(n):
+        y += smooth * (rng.uniform(-1, 1) - y)
+        t = i / RATE
+        out.append(y * 6.0 * min(1.0, t / 0.03) * math.exp(-decay * t) * vol)
+    return out
+
+
 def silence(dur):
     return [0.0] * int(dur * RATE)
 
@@ -90,11 +102,14 @@ def at(offset, samples):
 # 五個音效
 # ---------------------------------------------------------------------------
 def snd_key():
-    """撿到鑰匙：明亮的上行琶音（經典的撿道具音）"""
+    """撿到鑰匙：明亮的上行琶音，接著通道塌陷的隆隆聲（拿到鑰匙時會封路）"""
     notes = ["E6", "G6", "C7", "E7"]
     parts = [tone(NOTE[n], 0.055, duty=0.25, vol=0.45, decay=8) for n in notes]
     tail = tone(NOTE["E7"], 0.22, duty=0.25, vol=0.40, decay=12, vibrato_hz=12, vibrato_depth=0.01)
-    return concat(*parts, tail)
+    chime = concat(*parts, tail)
+    collapse = mix(rumble(0.75, vol=0.75, decay=3.5, seed=11),
+                   tone(55, 0.6, duty=0.5, vol=0.25, decay=5, vibrato_hz=9, vibrato_depth=0.08))
+    return mix(chime, at(0.30, collapse))
 
 
 def snd_door():
@@ -119,6 +134,22 @@ def snd_win():
         tone(NOTE["C4"], 0.55, wave_fn=triangle, vol=0.45, decay=2.5),
     )
     return mix(melody, bass)
+
+
+def snd_flash():
+    """閃光燈：「啪」一聲加上往上衝的高頻掃頻"""
+    pop = noise(0.04, vol=0.6, decay=90, seed=21)
+    zap = tone(700, 0.20, duty=0.125, vol=0.35, decay=9, freq_end=3200)
+    return mix(pop, zap)
+
+
+def snd_caught():
+    """被抓到：刺耳的下行音 + 不和諧的低音，帶一點雜訊"""
+    fall = tone(420, 0.55, duty=0.5, vol=0.40, decay=3, freq_end=70, vibrato_hz=14, vibrato_depth=0.05)
+    low = tone(98, 0.55, wave_fn=triangle, vol=0.45, decay=3)
+    low2 = tone(104, 0.55, wave_fn=triangle, vol=0.30, decay=3)       # 和 98 Hz 打拍，聽起來很不安
+    hit = noise(0.08, vol=0.5, decay=40, seed=31)
+    return mix(fall, low, low2, hit)
 
 
 def snd_pause():
@@ -159,3 +190,5 @@ if __name__ == "__main__":
     write_wav("win.wav", snd_win())
     write_wav("pause.wav", snd_pause())
     write_wav("resume.wav", snd_resume())
+    write_wav("flash.wav", snd_flash())
+    write_wav("caught.wav", snd_caught())

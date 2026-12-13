@@ -8,6 +8,7 @@ TITLE effects.asm - post-processing and minimap
 ;  目前狀態：
 ;      [完成] PostProcess：套用 g_vignette 暗角與事件閃光
 ;      [完成] RenderMinimap：地圖格子、玩家位置、面向、每 8 欄視線光線
+;      [extra] RenderMinimap：怪物位置（顏色代表巡邏 / 追蹤 / 定身）
 ;
 ;  主迴圈順序是 PostProcess → RenderMinimap，所以小地圖不會被暗角弄暗。
 ; =============================================================================
@@ -154,6 +155,24 @@ RayLoop:
     mov  eax, py
     add  ey, eax
     INVOKE Draw_Line, px, py, ex, ey, 0FFFFFFh
+
+    ; ---- [extra] 怪物（3x3 點）：巡邏 = 紫、追蹤 = 橘、定身 = 青 ----
+    fld  g_monX
+    fmul cMMScale
+    fistp ex
+    add  ex, MM_OX - 1                  ; 左上角 = 中心 - 1
+    fld  g_monY
+    fmul cMMScale
+    fistp ey
+    add  ey, MM_OY - 1
+    .IF g_monStun != 0
+        mov  ecx, 040E0FFh
+    .ELSEIF g_monChasing != 0
+        mov  ecx, 0FF8020h
+    .ELSE
+        mov  ecx, 0B040FFh
+    .ENDIF
+    INVOKE Draw_FillRect, ex, ey, 3, 3, ecx
 
     ; ---- 玩家（3x3 紅點）----
     mov  eax, px

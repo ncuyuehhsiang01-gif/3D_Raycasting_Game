@@ -8,7 +8,8 @@ Windows GDI 只負責把算好的像素貼到視窗上。
 
 > **目前進度：遊戲完成，可以從頭玩到尾**
 > 3D 牆面、移動與碰撞、程序化貼圖、霧、暗角、走路晃動、閃光、小地圖都已完成，
-> 另外加上開場畫面、暫停、展示模式開關、最佳紀錄存檔、音效。
+> 另外加上開場畫面、暫停、展示模式開關、最佳紀錄存檔、音效，
+> 以及會追人的怪物「黑武士」、閃光燈、拿到鑰匙後通道塌陷。
 
 ## 功能
 
@@ -17,11 +18,15 @@ Windows GDI 只負責把算好的像素貼到視窗上。
 | Raycasting 3D 算圖 | DDA 找牆、垂直距離（無魚眼）、依距離決定牆高 |
 | 程序化貼圖 | 磚牆、長青苔的石牆、木門、發光出口、鑰匙方塊，全部用整數雜湊在啟動時算出來 |
 | 畫面效果 | 有顏色的霧、暗角、走路晃動、撿鑰匙／開門／過關閃光 |
+| **怪物：黑武士** | 64×64 像素畫 sprite（billboard），用 z-buffer 判斷被牆遮擋、去背、加霧，紅眼不受霧影響。平時繞中央石室巡邏，距離 4.5 格內改為追蹤，用 **BFS 最短路徑**繞過牆角 |
+| **閃光燈** | 按空白鍵（冷卻 5 秒）。黑武士在視野內、沒被牆擋住、距離 4 格內 → 擊退 1.75 格（不會卡進牆）並定身 3 秒 |
+| **被抓懲罰** | 距離 0.5 格內被抓：紅光、傳送回起點（保留鑰匙）、無敵 2 秒，黑武士回到出生點 |
+| **通道塌陷** | 拿到鑰匙時，左右兩條通道 (1,10)、(14,10) 變成石牆，只剩中間一條路回到木門（已用 BFS 驗證不會封死） |
 | 開場畫面 | 鏡頭在迷宮裡自動環顧，顯示標題、操作說明、最佳紀錄 |
 | 暫停 | 按 P 暫停，計時同時停止 |
 | 展示模式 | 按 1／2／3 即時開關貼圖、霧、暗角，demo 時逐層展示每項技術 |
 | 最佳紀錄 | 過關時間存在 `best_time.dat`，破紀錄時顯示 `NEW RECORD!` |
-| 音效 | 撿鑰匙、開門、過關、暫停、繼續時播放 8-bit 風格音效（自己合成，無版權問題） |
+| 音效 | 8-bit 風格音效（自己合成，無版權問題），用 `waveOut` 預先載入記憶體、裝置保持開啟，延遲很低 |
 | 小地圖與除錯資訊 | 左上角小地圖含視線光線；按 Tab 顯示座標、角度、FPS、開關狀態 |
 
 ---
@@ -30,9 +35,10 @@ Windows GDI 只負責把算好的像素貼到視窗上。
 
 | 按鍵 | 功能 |
 |---|---|
-| Enter / 空白鍵 | 在開場畫面開始遊戲 |
+| Enter | 在開場畫面開始遊戲 |
 | W / S、↑ / ↓ | 前進、後退 |
 | A / D、← / → | 左轉、右轉 |
+| 空白鍵 | 閃光燈（冷卻 5 秒） |
 | P | 暫停／繼續 |
 | R | 重新開始 |
 | 1 / 2 / 3 | 展示模式：開關貼圖／霧／暗角 |
@@ -40,6 +46,7 @@ Windows GDI 只負責把算好的像素貼到視窗上。
 | Esc | 離開 |
 
 **目標**：找到**金色鑰匙** → 打開**木門** → 碰到**綠色出口**，越快越好。
+小心在走廊巡邏的**黑武士**，被追上時用閃光燈把它定住再逃。
 
 ---
 
@@ -111,7 +118,8 @@ Windows GDI 只負責把算好的像素貼到視窗上。
 | `effects.asm` | 後製效果 `PostProcess`（暗角、閃光）、左上角小地圖 `RenderMinimap` | D 貼圖與效果 | ✅ 完成 |
 | `ui.asm` | 遊戲流程：開場畫面（鏡頭自動旋轉）、暫停、展示模式開關、按鍵分派 `Ui_OnKey` | A 平台 | ✅ 完成 |
 | `record.asm` | 最佳紀錄：用 Irvine32 檔案函式讀寫 `best_time.dat` | A 平台 | ✅ 完成 |
-| `sound.asm` | 音效：動態載入 `winmm.dll` 的 `PlaySoundA`，非同步播放 `assets/sounds/` 的音效 | A 平台 | ✅ 完成 |
+| `sound.asm` | 音效：動態載入 `winmm.dll` 的 `waveOut` API，啟動時把 `assets/sounds/` 的音效讀進記憶體、裝置保持開啟（低延遲） | A 平台 | ✅ 完成 |
+| `monster.asm` | 黑武士：BFS 巡邏／追蹤 AI、閃光燈擊退與定身、被抓判定、`RenderMonster`（billboard sprite、z-buffer 遮擋、去背、霧） | A 平台 | ✅ 完成 |
 
 ### `include/` — 共用宣告
 
@@ -119,6 +127,7 @@ Windows GDI 只負責把算好的像素貼到視窗上。
 |---|---|
 | `raycaster.inc` | ★ **全組共用的介面合約**：組譯環境設定、所有常數（畫面大小、格子種類、顏色…）、全域變數宣告（`EXTERNDEF`）、每個模組對外公開的副程式（`PROTO`）、呼叫慣例。**修改前請先告知全組。** |
 | `win32.inc` | Irvine32 沒有提供的 Win32 宣告：`RECT`、`MSGStruct`、`WNDCLASS`、`BITMAPINFOHEADER` 等結構，視窗訊息與 GDI 常數，kernel32／user32 函式原型 |
+| `samurai.inc` | 黑武士的 64×64 像素畫：一個字元一個像素（寫法和 `level.asm` 的地圖相同），由 `textures.asm` 的 `GenMonster` 依調色盤轉成貼圖 |
 
 `Irvine32.inc`、`SmallWin.inc` 等課程檔案不放在這裡，建置時直接從 `windbg` 資料夾讀取。
 
@@ -128,11 +137,13 @@ Windows GDI 只負責把算好的像素貼到視窗上。
 
 | 檔案 | 時機 | 內容 |
 |---|---|---|
-| `key.wav` | 撿到鑰匙 | 明亮的上行琶音 |
+| `key.wav` | 撿到鑰匙 | 明亮的上行琶音，接著通道塌陷的隆隆聲 |
 | `door.wav` | 開門 | 喀一聲解鎖 + 低沉的門板滑動聲 |
 | `win.wav` | 過關 | 短小的勝利旋律（方波主旋律 + 三角波低音） |
 | `pause.wav` | 暫停 | 兩個音往下 |
 | `resume.wav` | 繼續 | 兩個音往上 |
+| `flash.wav` | 閃光燈 | 「啪」一聲加上往上衝的高頻掃頻 |
+| `caught.wav` | 被黑武士抓到 | 刺耳的下行音加上不和諧的低音 |
 
 ### `tools/` — 輔助工具
 
@@ -176,10 +187,10 @@ Windows GDI 只負責把算好的像素貼到視窗上。
          │                       main.asm 主迴圈                         │
          └──────────────────────────────────────────────────────────────┘
                │
-   Ui_Update ─► UpdateGame ─► RenderBackground ─► RenderWalls ─► PostProcess ─► Ui_DimScreen ─► RenderMinimap ─► Gfx_Present
-   (ui)         (game)        (render)            (render)       (effects)      (ui)             (effects)        (gdi)
-   開場／暫停    讀鍵盤、移動   天花板、地板        Raycasting      暗角、閃光      開場／暫停時     小地圖           放大貼到視窗
-   時跳過遊戲                                     畫牆                           畫面變暗         （開場時不畫）   + HUD 文字
+   Ui_Update ─► UpdateGame ─► Monster_Update ─► RenderBackground ─► RenderWalls ─► RenderMonster ─► PostProcess ─► Ui_DimScreen ─► RenderMinimap ─► Gfx_Present
+   (ui)         (game)        (monster)          (render)            (render)       (monster)        (effects)      (ui)             (effects)        (gdi)
+   開場／暫停    讀鍵盤、移動   AI、閃光燈、       天花板、地板        Raycasting      黑武士 sprite    暗角、閃光      開場／暫停時     小地圖           放大貼到視窗
+   時跳過遊戲                  被抓判定                               畫牆 + z-buffer （比牆近才畫）                   畫面變暗         （開場時不畫）   + HUD 文字
 ```
 
 遊戲狀態（`g_gameState`，見 `src/ui.asm`）：
