@@ -259,11 +259,13 @@ Interact PROC cellX:SDWORD, cellY:SDWORD
         mov  g_hasKey, 1
         INVOKE SetMessage, OFFSET szMsgKey
         INVOKE FlashScreen, FLASH_KEY_COLOR, FLASH_KEY_FRAMES
+        INVOKE Sound_Play, SND_KEY      ; [extra] 音效
     .ELSEIF al == CELL_DOOR
         .IF g_hasKey != 0
             mov  g_map[edx], CELL_EMPTY
             INVOKE SetMessage, OFFSET szMsgOpen
             INVOKE FlashScreen, FLASH_DOOR_COLOR, FLASH_DOOR_FRAMES
+            INVOKE Sound_Play, SND_DOOR ; [extra] 音效
         .ELSE
             INVOKE SetMessage, OFFSET szMsgLocked
         .ENDIF
@@ -273,6 +275,8 @@ Interact PROC cellX:SDWORD, cellY:SDWORD
             mov  g_endTick, eax
             mov  g_won, 1
             INVOKE FlashScreen, FLASH_WIN_COLOR, FLASH_WIN_FRAMES
+            INVOKE Record_Submit        ; [extra] 比較並儲存最佳紀錄（g_endTick 已設定好）
+            INVOKE Sound_Play, SND_WIN  ; [extra] 音效
         .ENDIF
     .ENDIF
 InteractDone:

@@ -6,3 +6,6 @@
 *.inc  text eol=crlf
 *.bat  text eol=crlf
 *.cpp  text eol=crlf
+
+# binary assets
+*.wav  binary

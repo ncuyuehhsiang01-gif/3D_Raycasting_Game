@@ -86,6 +86,18 @@ MM_OY           EQU 4
 ; --- 遊戲訊息顯示時間 ---
 MSG_SHOW_MS     EQU 2000
 
+; --- [extra] 遊戲流程狀態（g_gameState 的值）---
+STATE_TITLE     EQU 0                   ; 開場畫面（鏡頭自動旋轉，按 Enter 開始）
+STATE_PLAY      EQU 1                   ; 遊戲中（包含過關畫面，用 g_won 區分）
+STATE_PAUSE     EQU 2                   ; 暫停（按 P 切換，計時停止）
+
+; --- [extra] 音效編號（Sound_Play 的參數）---
+SND_KEY         EQU 0                   ; 撿到鑰匙
+SND_DOOR        EQU 1                   ; 開門
+SND_WIN         EQU 2                   ; 過關
+SND_PAUSE       EQU 3                   ; 暫停
+SND_RESUME      EQU 4                   ; 繼續
+
 ; ============================================================================
 ; [3] 全域變數（定義在 data.asm / level.asm）
 ; ============================================================================
@@ -133,6 +145,15 @@ EXTERNDEF g_bobTable:SDWORD             ; 晃動量（像素，可正可負）
 EXTERNDEF g_hitX:SDWORD
 EXTERNDEF g_hitY:SDWORD
 
+; --- [extra] 包裝功能 ---
+EXTERNDEF g_gameState:DWORD             ; STATE_TITLE / STATE_PLAY / STATE_PAUSE
+EXTERNDEF g_pauseTick:DWORD             ; 按下暫停的時間（HUD 暫停時用它凍結計時）
+EXTERNDEF g_fxTextures:DWORD            ; 展示開關：1 = 貼圖，0 = 單色牆（按 1）
+EXTERNDEF g_fxFog:DWORD                 ; 展示開關：1 = 霧，0 = 無霧（按 2）
+EXTERNDEF g_fxVignette:DWORD            ; 展示開關：1 = 暗角，0 = 無暗角（按 3）
+EXTERNDEF g_bestTime:DWORD              ; 最佳紀錄（毫秒，0 = 還沒有紀錄）
+EXTERNDEF g_newRecord:DWORD             ; 這次過關是否破紀錄（1 / 0）
+
 ; ============================================================================
 ; [4] 各模組公開的副程式
 ; ============================================================================
@@ -171,3 +192,17 @@ Hash            PROTO, hx:SDWORD, hy:SDWORD, hseed:SDWORD   ; 整數雜湊，EAX
 ; ---------- effects.asm（後製與小地圖）----------
 PostProcess     PROTO                   ; 暗角 + 閃光
 RenderMinimap   PROTO                   ; 左上角小地圖
+
+; ---------- [extra] ui.asm（開場畫面、暫停、展示開關）----------
+Ui_Init         PROTO                   ; 進入開場畫面（啟動時呼叫一次）
+Ui_Update       PROTO                   ; 每幀：EAX = 1 要執行 UpdateGame；0 不要（開場 / 暫停）
+Ui_OnKey        PROTO, vk:DWORD, keyFlags:DWORD         ; WM_KEYDOWN 的按鍵處理
+Ui_DimScreen    PROTO                   ; 開場 / 暫停時把畫面變暗一半
+
+; ---------- [extra] record.asm（最佳紀錄存檔）----------
+Record_Load     PROTO                   ; 從 best_time.dat 讀入 g_bestTime（啟動時一次）
+Record_Submit   PROTO                   ; 過關時呼叫：比較、更新 g_bestTime / g_newRecord、存檔
+
+; ---------- [extra] sound.asm（音效）----------
+Sound_Init      PROTO                   ; 動態載入 winmm.dll、組出音效檔路徑（失敗就靜音，不影響遊戲）
+Sound_Play      PROTO, soundId:DWORD    ; 非同步播放 SND_KEY / SND_DOOR / SND_WIN / SND_PAUSE / SND_RESUME

@@ -54,8 +54,12 @@ FlashReady:
     mov  ebx, SCREEN_PIXELS             ; 總像素數 (320 * 200)
 
 PixLoop:
+    mov  eax, [esi]                     ; eax = 原本的顏色
+    cmp  g_fxVignette, 0                ; [extra] 展示開關 3：關閉暗角時跳過，保留原色
+    je   VigDone
     movzx edx, WORD PTR [edi]           ; 讀取該像素暗角權重 (0~256)
-    INVOKE ColorShade, DWORD PTR [esi], edx
+    INVOKE ColorShade, eax, edx
+VigDone:
 
     mov  edx, flashW
     test edx, edx
@@ -160,4 +164,4 @@ RayLoop:
     ret
 RenderMinimap ENDP
 
-END
+END

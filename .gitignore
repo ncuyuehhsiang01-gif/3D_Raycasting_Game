@@ -23,3 +23,6 @@ LINK.EXE
 *.lib
 *.DLL
 *.dll
+
+# best time record written by the game (record.asm)
+best_time.dat

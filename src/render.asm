@@ -95,6 +95,14 @@ fogW        DWORD 0                     ; fog weight 0~FOG_MAX
 texStep     REAL8 0.0                   ; how much texture y moves per screen pixel (= 64 / lineH)
 texPos      REAL8 0.0                   ; current texture y (with fraction)
 
+; --- [extra] presentation toggle 1 (textures OFF): one flat color per wall type ---
+;     index = cell - 1 (same colors as the minimap)
+flatColors  DWORD 0A84030h              ; CELL_BRICK
+            DWORD 06E7284h              ; CELL_STONE
+            DWORD 08A5A2Eh              ; CELL_DOOR
+            DWORD 040FF90h              ; CELL_EXIT
+            DWORD 0FFD040h              ; CELL_KEY
+
 ; ============================================================================
 .code
 
@@ -143,6 +151,11 @@ WNotNeg:
     jle  WOk
     mov  edx, 256
 WOk:
+    ; [extra] presentation toggle 2 (fog OFF): ceiling / floor keep their own color
+    cmp  g_fxFog, 0
+    jne  BgFogOn
+    xor  edx, edx
+BgFogOn:
     INVOKE ColorMix, esi, FOG_COLOR, edx
 
     mov  ecx, SCREEN_W                  ; same color for the whole row
@@ -494,6 +507,11 @@ ShadeDone:
     jle  FogDone
     mov  fogW, FOG_MAX                  ; keep a little original color even far away
 FogDone:
+    ; [extra] presentation toggle 2 (fog OFF): no fog on walls
+    cmp  g_fxFog, 0
+    jne  FxFogDone
+    mov  fogW, 0
+FxFogDone:
 
     ; ---- (10) draw pixel by pixel going down, texture y moves texStep per row ----
     ; texStep = 64 / lineH: the lineH pixels of the wall map onto 64 texture rows
@@ -542,6 +560,14 @@ PixLoop:
     and  eax, TEX_MASK                  ; just in case: always 0~63, never read outside the texture
     shl  eax, TEX_SHIFT + 2             ; * TEX_SIZE * 4 bytes (go down texY rows)
     mov  eax, [esi + eax]               ; eax = texture color 00RRGGBBh
+
+    ; [extra] presentation toggle 1 (textures OFF): use one flat color for this wall type,
+    ;         so the audience can see what raycasting alone looks like
+    cmp  g_fxTextures, 0
+    jne  FxTexDone
+    mov  eax, cell
+    mov  eax, flatColors[eax*4 - 4]     ; cell is 1 ~ NUM_TEX here (checked above)
+FxTexDone:
 
     ; shade first, then fog (same order as the C++ prototype)
     cmp  sideShade, 256

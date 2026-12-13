@@ -33,6 +33,7 @@ T_SetBkMode              TYPEDEF PROTO :DWORD, :DWORD
 T_SetTextColor           TYPEDEF PROTO :DWORD, :DWORD
 T_TextOutA               TYPEDEF PROTO :DWORD, :DWORD, :DWORD, :DWORD, :DWORD
 T_CreateFontA            TYPEDEF PROTO :DWORD, :DWORD, :DWORD, :DWORD, :DWORD, :DWORD, :DWORD, :DWORD, :DWORD, :DWORD, :DWORD, :DWORD, :DWORD, :DWORD
+T_GetTextExtentPoint32A  TYPEDEF PROTO :DWORD, :DWORD, :DWORD, :DWORD    ; [extra] 量文字寬度（置中用）
 
 P_CreateCompatibleDC     TYPEDEF PTR T_CreateCompatibleDC
 P_CreateCompatibleBitmap TYPEDEF PTR T_CreateCompatibleBitmap
@@ -46,10 +47,23 @@ P_SetBkMode              TYPEDEF PTR T_SetBkMode
 P_SetTextColor           TYPEDEF PTR T_SetTextColor
 P_TextOutA               TYPEDEF PTR T_TextOutA
 P_CreateFontA            TYPEDEF PTR T_CreateFontA
+P_GetTextExtentPoint32A  TYPEDEF PTR T_GetTextExtentPoint32A
 
 ; 這個檔案自己用的副程式
 DrawHud     PROTO
 HudText     PROTO, tx:SDWORD, ty:SDWORD, pStr:DWORD, color:DWORD
+; [extra] 包裝功能用
+DrawTitle       PROTO
+HudTextCenter   PROTO, ty:SDWORD, pStr:DWORD, color:DWORD
+SplitMs         PROTO, ms:DWORD
+FormatBest      PROTO
+OnOffText       PROTO, flag:DWORD
+
+; GetTextExtentPoint32A 回傳的文字大小（不能取名 SIZE，那是 MASM 的保留字）
+TEXTEXTENT STRUCT
+    extCX   SDWORD ?
+    extCY   SDWORD ?
+TEXTEXTENT ENDS
 
 ; ============================================================================
 .data
@@ -70,6 +84,7 @@ szSetBkMode              BYTE "SetBkMode", 0
 szSetTextColor           BYTE "SetTextColor", 0
 szTextOutA               BYTE "TextOutA", 0
 szCreateFontA            BYTE "CreateFontA", 0
+szGetTextExtentPoint32A  BYTE "GetTextExtentPoint32A", 0
 
 ; --- 函式指標（Gdi_Load 填入）---
 pCreateCompatibleDC      P_CreateCompatibleDC 0
@@ -84,6 +99,7 @@ pSetBkMode               P_SetBkMode 0
 pSetTextColor            P_SetTextColor 0
 pTextOutA                P_TextOutA 0
 pCreateFontA             P_CreateFontA 0
+pGetTextExtentPoint32A   P_GetTextExtentPoint32A 0
 
 ; --- 載入表：每一筆 = (名稱字串位址, 指標變數位址)，Gdi_Load 用迴圈逐筆處理 ---
 gdiTable LABEL DWORD
@@ -99,6 +115,7 @@ gdiTable LABEL DWORD
     DWORD OFFSET szSetTextColor,           OFFSET pSetTextColor
     DWORD OFFSET szTextOutA,               OFFSET pTextOutA
     DWORD OFFSET szCreateFontA,            OFFSET pCreateFontA
+    DWORD OFFSET szGetTextExtentPoint32A,  OFFSET pGetTextExtentPoint32A
 GDI_COUNT = ($ - gdiTable) / 8
 
 ; --- 像素緩衝區的格式：32-bit、由上往下（高度給負值）---
@@ -109,6 +126,7 @@ hGdi32      DWORD 0
 hMemDC      DWORD 0                     ; 雙緩衝用的記憶體 DC
 hMemBmp     DWORD 0
 hFont       DWORD 0
+hFontBig    DWORD 0                     ; [extra] 標題、PAUSED 用的大字型
 szFontName  BYTE "Consolas", 0
 
 ; --- HUD 文字 ---
@@ -120,6 +138,25 @@ fmtAngle    BYTE "angle %d deg", 0
 fmtFps      BYTE "fps %d", 0
 fmtWin      BYTE "YOU ESCAPED!  Time: %d.%d s", 0
 szRestart   BYTE "Press R to restart", 0
+
+; --- [extra] 包裝功能的文字 ---
+fmtBest     BYTE "BEST: %d.%d s", 0
+fmtBestNone BYTE "BEST: --", 0
+bestBuf     BYTE 32 DUP(0)
+szNewRecord BYTE "*** NEW RECORD! ***", 0
+szOn        BYTE "ON", 0
+szOff       BYTE "OFF", 0
+fmtFxTex    BYTE "[1] texture  %s", 0
+fmtFxFog    BYTE "[2] fog      %s", 0
+fmtFxVig    BYTE "[3] vignette %s", 0
+szPaused    BYTE "PAUSED", 0
+szResume    BYTE "Press P to resume   R to restart", 0
+szTitle1    BYTE "3D RAYCASTING ESCAPE", 0
+szTitle2    BYTE "x86 Assembly (MASM) Final Project", 0
+szHelp1     BYTE "W/S  Move    A/D  Turn    P  Pause    R  Restart", 0
+szHelp2     BYTE "1/2/3  Texture/Fog/Vignette    Tab  Debug    Esc  Quit", 0
+szGoal      BYTE "Find the KEY, open the DOOR, reach the EXIT!", 0
+szPressKey  BYTE "- Press ENTER to start -", 0
 hudBuf      BYTE 128 DUP(0)
 
 c100        REAL8 100.0
@@ -187,6 +224,10 @@ Gfx_Init PROC hWnd:DWORD
 
     INVOKE pCreateFontA, 22, 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY, FIXED_PITCH OR FF_MODERN, ADDR szFontName
     mov  hFont, eax
+
+    ; [extra] 大字型：開場標題、PAUSED
+    INVOKE pCreateFontA, 56, 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY, FIXED_PITCH OR FF_MODERN, ADDR szFontName
+    mov  hFontBig, eax
     ret
 Gfx_Init ENDP
 
@@ -196,6 +237,9 @@ Gfx_Shutdown PROC
 ;-----------------------------------------------------------------------------
     .IF hFont != 0
         INVOKE pDeleteObject, hFont
+    .ENDIF
+    .IF hFontBig != 0
+        INVOKE pDeleteObject, hFontBig
     .ENDIF
     .IF hMemBmp != 0
         INVOKE pDeleteObject, hMemBmp
@@ -228,28 +272,31 @@ Gfx_Present ENDP
 
 ;-----------------------------------------------------------------------------
 DrawHud PROC USES ebx esi edi
-; 畫所有 HUD 文字：鑰匙與計時、畫面訊息、除錯資訊、過關畫面
+; 畫所有 HUD 文字：鑰匙、計時與最佳紀錄、畫面訊息、除錯資訊、過關畫面、暫停畫面
+; [extra] 開場畫面時改畫標題頁（DrawTitle）
 ;-----------------------------------------------------------------------------
     LOCAL secs:DWORD, tenths:DWORD, tmpA:SDWORD, tmpB:SDWORD
 
-    ; ---- 經過時間（過關後停在過關那一刻）----
+    ; ---- [extra] 開場畫面：只畫標題頁 ----
+    .IF g_gameState == STATE_TITLE
+        INVOKE DrawTitle
+        ret
+    .ENDIF
+
+    ; ---- 經過時間（過關後停在過關那一刻；[extra] 暫停時停在按下暫停那一刻）----
     .IF g_won != 0
         mov  eax, g_endTick
+    .ELSEIF g_gameState == STATE_PAUSE
+        mov  eax, g_pauseTick
     .ELSE
         INVOKE GetTickCount
     .ENDIF
     sub  eax, g_startTick               ; eax = 經過毫秒
-    xor  edx, edx
-    mov  ecx, 1000
-    div  ecx                            ; eax = 秒，edx = 剩下的毫秒
+    INVOKE SplitMs, eax                 ; eax = 秒，edx = 十分之一秒
     mov  secs, eax
-    mov  eax, edx
-    xor  edx, edx
-    mov  ecx, 100
-    div  ecx                            ; eax = 十分之一秒
-    mov  tenths, eax
+    mov  tenths, edx
 
-    ; ---- 左下角：鑰匙與時間 ----
+    ; ---- 左下角：鑰匙與時間，[extra] 右邊是最佳紀錄 ----
     .IF g_hasKey != 0
         mov  ebx, OFFSET szYes
         mov  esi, HUD_GOLD
@@ -259,6 +306,8 @@ DrawHud PROC USES ebx esi edi
     .ENDIF
     INVOKE wsprintf, ADDR hudBuf, ADDR fmtStatus, ebx, secs, tenths
     INVOKE HudText, 12, WIN_H - 34, ADDR hudBuf, esi
+    INVOKE FormatBest
+    INVOKE HudText, 420, WIN_H - 34, ADDR bestBuf, HUD_LIGHT
 
     ; ---- 上方：暫時訊息（MSG_SHOW_MS 毫秒內才顯示）----
     .IF g_msgPtr != 0
@@ -301,16 +350,128 @@ DrawHud PROC USES ebx esi edi
 
         INVOKE wsprintf, ADDR hudBuf, ADDR fmtFps, g_fps
         INVOKE HudText, WIN_W - 230, 258, ADDR hudBuf, HUD_DEBUG
+
+        ; [extra] 展示開關目前的狀態
+        INVOKE OnOffText, g_fxTextures
+        INVOKE wsprintf, ADDR hudBuf, ADDR fmtFxTex, eax
+        INVOKE HudText, WIN_W - 230, 290, ADDR hudBuf, HUD_DEBUG
+        INVOKE OnOffText, g_fxFog
+        INVOKE wsprintf, ADDR hudBuf, ADDR fmtFxFog, eax
+        INVOKE HudText, WIN_W - 230, 314, ADDR hudBuf, HUD_DEBUG
+        INVOKE OnOffText, g_fxVignette
+        INVOKE wsprintf, ADDR hudBuf, ADDR fmtFxVig, eax
+        INVOKE HudText, WIN_W - 230, 338, ADDR hudBuf, HUD_DEBUG
     .ENDIF
 
-    ; ---- 過關畫面 ----
+    ; ---- 過關畫面（[extra] 置中，並顯示是否破紀錄）----
     .IF g_won != 0
         INVOKE wsprintf, ADDR hudBuf, ADDR fmtWin, secs, tenths
-        INVOKE HudText, WIN_W / 2 - 160, WIN_H / 2 - 20, ADDR hudBuf, HUD_WIN
-        INVOKE HudText, WIN_W / 2 - 110, WIN_H / 2 + 12, ADDR szRestart, HUD_WHITE
+        INVOKE HudTextCenter, WIN_H / 2 - 40, ADDR hudBuf, HUD_WIN
+        .IF g_newRecord != 0
+            INVOKE HudTextCenter, WIN_H / 2 - 6, ADDR szNewRecord, HUD_GOLD
+        .ELSE
+            INVOKE FormatBest
+            INVOKE HudTextCenter, WIN_H / 2 - 6, ADDR bestBuf, HUD_LIGHT
+        .ENDIF
+        INVOKE HudTextCenter, WIN_H / 2 + 28, ADDR szRestart, HUD_WHITE
+    .ENDIF
+
+    ; ---- [extra] 暫停畫面 ----
+    .IF g_gameState == STATE_PAUSE
+        INVOKE pSelectObject, hMemDC, hFontBig
+        INVOKE HudTextCenter, WIN_H / 2 - 70, ADDR szPaused, HUD_WHITE
+        INVOKE pSelectObject, hMemDC, hFont
+        INVOKE HudTextCenter, WIN_H / 2 + 10, ADDR szResume, HUD_LIGHT
     .ENDIF
     ret
 DrawHud ENDP
+
+;-----------------------------------------------------------------------------
+DrawTitle PROC
+; [extra] 開場畫面：標題、操作說明、最佳紀錄、閃爍的「按 Enter 開始」
+; 背景是 3D 場景（Ui_Update 讓鏡頭慢慢旋轉，Ui_DimScreen 把它變暗）
+;-----------------------------------------------------------------------------
+    INVOKE pSelectObject, hMemDC, hFontBig
+    INVOKE HudTextCenter, 120, ADDR szTitle1, HUD_GOLD
+    INVOKE pSelectObject, hMemDC, hFont
+
+    INVOKE HudTextCenter, 195, ADDR szTitle2, HUD_LIGHT
+    INVOKE HudTextCenter, 280, ADDR szHelp1, HUD_WHITE
+    INVOKE HudTextCenter, 312, ADDR szHelp2, HUD_WHITE
+    INVOKE HudTextCenter, 360, ADDR szGoal, HUD_LIGHT
+
+    INVOKE FormatBest
+    INVOKE HudTextCenter, 420, ADDR bestBuf, HUD_GOLD
+
+    ; 每 512 ms 切換一次顯示 / 不顯示，做出閃爍效果
+    INVOKE GetTickCount
+    test eax, 512
+    jz   NoBlink
+    INVOKE HudTextCenter, 490, ADDR szPressKey, HUD_WIN
+NoBlink:
+    ret
+DrawTitle ENDP
+
+;-----------------------------------------------------------------------------
+HudTextCenter PROC USES ebx, ty:SDWORD, pStr:DWORD, color:DWORD
+; [extra] 在視窗水平置中的位置畫一行文字（用目前選用的字型量寬度）
+;-----------------------------------------------------------------------------
+    LOCAL ext:TEXTEXTENT
+
+    INVOKE Str_length, pStr
+    mov  ebx, eax                       ; ebx = 字串長度
+    INVOKE pGetTextExtentPoint32A, hMemDC, pStr, ebx, ADDR ext
+    mov  eax, WIN_W
+    sub  eax, ext.extCX
+    sar  eax, 1                         ; x = (視窗寬 - 文字寬) / 2
+    INVOKE HudText, eax, ty, pStr, color
+    ret
+HudTextCenter ENDP
+
+;-----------------------------------------------------------------------------
+SplitMs PROC ms:DWORD
+; [extra] 毫秒拆成「秒」和「十分之一秒」
+; 回傳：EAX = 秒，EDX = 十分之一秒（例如 12345 → EAX = 12，EDX = 3）
+;-----------------------------------------------------------------------------
+    mov  eax, ms
+    xor  edx, edx
+    mov  ecx, 1000
+    div  ecx                            ; eax = 秒，edx = 剩下的毫秒
+    push eax
+    mov  eax, edx
+    xor  edx, edx
+    mov  ecx, 100
+    div  ecx                            ; eax = 十分之一秒
+    mov  edx, eax
+    pop  eax
+    ret
+SplitMs ENDP
+
+;-----------------------------------------------------------------------------
+FormatBest PROC
+; [extra] 把最佳紀錄寫成文字放進 bestBuf：「BEST: 12.3 s」或還沒有紀錄時「BEST: --」
+;-----------------------------------------------------------------------------
+    mov  eax, g_bestTime
+    .IF eax == 0
+        INVOKE wsprintf, ADDR bestBuf, ADDR fmtBestNone
+    .ELSE
+        INVOKE SplitMs, eax
+        INVOKE wsprintf, ADDR bestBuf, ADDR fmtBest, eax, edx
+    .ENDIF
+    ret
+FormatBest ENDP
+
+;-----------------------------------------------------------------------------
+OnOffText PROC flag:DWORD
+; [extra] 回傳：EAX = "ON" 或 "OFF" 字串的位址
+;-----------------------------------------------------------------------------
+    .IF flag != 0
+        mov  eax, OFFSET szOn
+    .ELSE
+        mov  eax, OFFSET szOff
+    .ENDIF
+    ret
+OnOffText ENDP
 
 ;-----------------------------------------------------------------------------
 HudText PROC USES ebx, tx:SDWORD, ty:SDWORD, pStr:DWORD, color:DWORD

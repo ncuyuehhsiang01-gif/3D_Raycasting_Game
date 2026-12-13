@@ -6,9 +6,23 @@
 《德軍總部 3D》相同（**Raycasting**）。3D 運算、貼圖產生、畫面效果全部由組合語言完成；
 Windows GDI 只負責把算好的像素貼到視窗上。
 
-> **目前進度：基礎架構完成**
-> 視窗、主迴圈、HUD、小地圖、天花板／地板已可執行。
-> 3D 牆面、移動、貼圖、後製效果由各組員依 [`docs/TASKS.md`](docs/TASKS.md) 實作中。
+> **目前進度：遊戲完成，可以從頭玩到尾**
+> 3D 牆面、移動與碰撞、程序化貼圖、霧、暗角、走路晃動、閃光、小地圖都已完成，
+> 另外加上開場畫面、暫停、展示模式開關、最佳紀錄存檔、音效。
+
+## 功能
+
+| 功能 | 說明 |
+|---|---|
+| Raycasting 3D 算圖 | DDA 找牆、垂直距離（無魚眼）、依距離決定牆高 |
+| 程序化貼圖 | 磚牆、長青苔的石牆、木門、發光出口、鑰匙方塊，全部用整數雜湊在啟動時算出來 |
+| 畫面效果 | 有顏色的霧、暗角、走路晃動、撿鑰匙／開門／過關閃光 |
+| 開場畫面 | 鏡頭在迷宮裡自動環顧，顯示標題、操作說明、最佳紀錄 |
+| 暫停 | 按 P 暫停，計時同時停止 |
+| 展示模式 | 按 1／2／3 即時開關貼圖、霧、暗角，demo 時逐層展示每項技術 |
+| 最佳紀錄 | 過關時間存在 `best_time.dat`，破紀錄時顯示 `NEW RECORD!` |
+| 音效 | 撿鑰匙、開門、過關、暫停、繼續時播放 8-bit 風格音效（自己合成，無版權問題） |
+| 小地圖與除錯資訊 | 左上角小地圖含視線光線；按 Tab 顯示座標、角度、FPS、開關狀態 |
 
 ---
 
@@ -16,10 +30,13 @@ Windows GDI 只負責把算好的像素貼到視窗上。
 
 | 按鍵 | 功能 |
 |---|---|
+| Enter / 空白鍵 | 在開場畫面開始遊戲 |
 | W / S、↑ / ↓ | 前進、後退 |
 | A / D、← / → | 左轉、右轉 |
-| Tab | 顯示／隱藏除錯資訊（座標、角度、FPS） |
+| P | 暫停／繼續 |
 | R | 重新開始 |
+| 1 / 2 / 3 | 展示模式：開關貼圖／霧／暗角 |
+| Tab | 顯示／隱藏除錯資訊（座標、角度、FPS、開關狀態） |
 | Esc | 離開 |
 
 **目標**：找到**金色鑰匙** → 打開**木門** → 碰到**綠色出口**，越快越好。
@@ -45,10 +62,16 @@ Windows GDI 只負責把算好的像素貼到視窗上。
 
 執行時會同時開一個**主控台視窗**，用來顯示 `[main]`、`[gdi]` 開頭的除錯訊息。
 
-> **為什麼不需要 gdi32.lib？**
-> 課程工具沒有附 `gdi32.lib`，所以程式在執行時用 `LoadLibraryA("gdi32.dll")` +
-> `GetProcAddress` 動態取得 GDI 函式（見 `src/gdi.asm`）。建置時只需要
+> **為什麼不需要 gdi32.lib、winmm.lib？**
+> 課程工具沒有附這兩個 lib，所以程式在執行時用 `LoadLibraryA` + `GetProcAddress`
+> 動態取得 GDI 函式（`src/gdi.asm`）和 `PlaySoundA`（`src/sound.asm`）。建置時只需要
 > `Kernel32.lib`、`User32.lib`、`Irvine32.lib`，不用額外安裝任何東西。
+
+音效檔在 `assets/sounds/`，程式會從 exe 所在的 `build\` 往上一層找，所以雙擊 exe 或用
+`build.bat run` 執行都聽得到。找不到音效檔時遊戲照常執行，只是沒有聲音。
+
+最佳紀錄會寫在執行時的工作資料夾裡的 `best_time.dat`（用 `build.bat run` 執行時就是專案根目錄），
+這個檔案不會上傳 GitHub。刪掉它就能清除紀錄。
 
 ---
 
@@ -63,6 +86,8 @@ Windows GDI 只負責把算好的像素貼到視窗上。
 │
 ├─ src/                 組合語言原始碼（每個 .asm 是一個模組）
 ├─ include/             共用宣告檔（.inc）
+├─ assets/sounds/       音效檔（.wav）
+├─ tools/               輔助工具（音效產生器）
 ├─ prototype/           C++ 原型（演算法對照用）
 ├─ docs/                開發文件
 └─ build/               建置產物（自動產生，不上傳）
@@ -80,10 +105,13 @@ Windows GDI 只負責把算好的像素貼到視窗上。
 | `draw.asm` | 共用繪圖工具：`Draw_Pixel`、`Draw_FillRect`、`Draw_Line`，以及整數顏色運算 `ColorShade`、`ColorMix` | A 平台 | ✅ 完成 |
 | `data.asm` | 所有共用全域變數的定義：像素緩衝區、地圖、玩家狀態、貼圖與各種表格 | 共用 | ✅ 完成 |
 | `level.asm` | 關卡地圖資料（16×16，ASCII 數字表示格子種類） | 共用 | ✅ 完成 |
-| `game.asm` | 遊戲邏輯：初始化、讀鍵盤、移動與碰撞、轉向、鑰匙／門／出口互動、走路晃動 | B 遊戲邏輯 | 🟡 部分完成 |
-| `render.asm` | 3D 算圖：`RenderBackground`（天花板、地板、霧）、`RenderWalls`（**Raycasting 核心**） | C 3D 算圖 | 🟡 部分完成 |
-| `textures.asm` | 啟動時產生的表格：五張 64×64 程序化貼圖、暗角表、晃動表、雜湊函數 `Hash` | D 貼圖與效果 | 🟡 部分完成 |
-| `effects.asm` | 後製效果 `PostProcess`（暗角、閃光）、左上角小地圖 `RenderMinimap` | D 貼圖與效果 | 🟡 部分完成 |
+| `game.asm` | 遊戲邏輯：初始化、讀鍵盤、移動與碰撞、轉向、鑰匙／門／出口互動、走路晃動 | B 遊戲邏輯 | ✅ 完成 |
+| `render.asm` | 3D 算圖：`RenderBackground`（天花板、地板、霧）、`RenderWalls`（**Raycasting 核心**，拆成 `CastRay`、`DrawColumn`） | C 3D 算圖 | ✅ 完成 |
+| `textures.asm` | 啟動時產生的表格：五張 64×64 程序化貼圖、暗角表、晃動表、雜湊函數 `Hash` | D 貼圖與效果 | ✅ 完成 |
+| `effects.asm` | 後製效果 `PostProcess`（暗角、閃光）、左上角小地圖 `RenderMinimap` | D 貼圖與效果 | ✅ 完成 |
+| `ui.asm` | 遊戲流程：開場畫面（鏡頭自動旋轉）、暫停、展示模式開關、按鍵分派 `Ui_OnKey` | A 平台 | ✅ 完成 |
+| `record.asm` | 最佳紀錄：用 Irvine32 檔案函式讀寫 `best_time.dat` | A 平台 | ✅ 完成 |
+| `sound.asm` | 音效：動態載入 `winmm.dll` 的 `PlaySoundA`，非同步播放 `assets/sounds/` 的音效 | A 平台 | ✅ 完成 |
 
 ### `include/` — 共用宣告
 
@@ -93,6 +121,24 @@ Windows GDI 只負責把算好的像素貼到視窗上。
 | `win32.inc` | Irvine32 沒有提供的 Win32 宣告：`RECT`、`MSGStruct`、`WNDCLASS`、`BITMAPINFOHEADER` 等結構，視窗訊息與 GDI 常數，kernel32／user32 函式原型 |
 
 `Irvine32.inc`、`SmallWin.inc` 等課程檔案不放在這裡，建置時直接從 `windbg` 資料夾讀取。
+
+### `assets/sounds/` — 音效
+
+8-bit 風格音效，全部由 `tools/gen_sounds.py` 用方波、三角波、雜訊合成，沒有使用外部素材，沒有版權問題。
+
+| 檔案 | 時機 | 內容 |
+|---|---|---|
+| `key.wav` | 撿到鑰匙 | 明亮的上行琶音 |
+| `door.wav` | 開門 | 喀一聲解鎖 + 低沉的門板滑動聲 |
+| `win.wav` | 過關 | 短小的勝利旋律（方波主旋律 + 三角波低音） |
+| `pause.wav` | 暫停 | 兩個音往下 |
+| `resume.wav` | 繼續 | 兩個音往上 |
+
+### `tools/` — 輔助工具
+
+| 檔案 | 內容 |
+|---|---|
+| `gen_sounds.py` | 音效產生器（只用 Python 標準函式庫）。想調整音色就改參數，執行 `python tools/gen_sounds.py` 重新產生 `assets/sounds/*.wav` |
 
 ### `prototype/` — C++ 原型
 
@@ -111,6 +157,8 @@ Windows GDI 只負責把算好的像素貼到視窗上。
 |---|---|
 | `CONVENTIONS.md` | **程式撰寫規範（必讀）**：呼叫慣例、暫存器保留規則、FPU 堆疊規則、命名規則、顏色格式、MASM 6.11 不能用的指令、Git 流程 |
 | `TASKS.md` | 分工表、每個人的待辦清單、建議時程、測試方法 |
+| `B_DEV_LOG.md` | B 組（遊戲邏輯）開發紀錄 |
+| `C_DEV_LOG.md` | C 組（3D 算圖）開發紀錄 |
 
 ### `build/` — 建置產物（不上傳 GitHub）
 
@@ -128,10 +176,18 @@ Windows GDI 只負責把算好的像素貼到視窗上。
          │                       main.asm 主迴圈                         │
          └──────────────────────────────────────────────────────────────┘
                │
-   UpdateGame ─► RenderBackground ─► RenderWalls ─► PostProcess ─► RenderMinimap ─► Gfx_Present
-   (game)        (render)            (render)       (effects)      (effects)        (gdi)
-   讀鍵盤、移動   天花板、地板        Raycasting      暗角、閃光      小地圖           放大貼到視窗
-                                     畫牆                                            + HUD 文字
+   Ui_Update ─► UpdateGame ─► RenderBackground ─► RenderWalls ─► PostProcess ─► Ui_DimScreen ─► RenderMinimap ─► Gfx_Present
+   (ui)         (game)        (render)            (render)       (effects)      (ui)             (effects)        (gdi)
+   開場／暫停    讀鍵盤、移動   天花板、地板        Raycasting      暗角、閃光      開場／暫停時     小地圖           放大貼到視窗
+   時跳過遊戲                                     畫牆                           畫面變暗         （開場時不畫）   + HUD 文字
+```
+
+遊戲狀態（`g_gameState`，見 `src/ui.asm`）：
+
+```
+STATE_TITLE ──Enter──► STATE_PLAY ◄──P──► STATE_PAUSE
+                         │  ▲                  │
+                         └R─┘ ◄───────R────────┘
 ```
 
 所有算圖都寫進同一塊**像素緩衝區** `g_frame`（320×200，每個像素一個 DWORD，格式
@@ -140,8 +196,8 @@ Windows GDI 只負責把算好的像素貼到視窗上。
 ### 啟動流程
 
 ```
-Gdi_Load → 建立視窗 → Gfx_Init → InitTables → InitGame → 進入主迴圈
-(動態載入)              (雙緩衝)   (產生貼圖)   (載入關卡)
+Gdi_Load → 建立視窗 → Gfx_Init → InitTables → InitGame → Record_Load → Sound_Init → Ui_Init → 進入主迴圈
+(動態載入)              (雙緩衝)   (產生貼圖)   (載入關卡)  (讀最佳紀錄)  (載入音效)   (開場畫面)
 ```
 
 ---
@@ -150,7 +206,7 @@ Gdi_Load → 建立視窗 → Gfx_Init → InitTables → InitGame → 進入主
 
 | 角色 | 負責檔案 | 工作內容 |
 |---|---|---|
-| A 平台與整合 | `main.asm`、`gdi.asm`、`draw.asm`、`data.asm`、`level.asm` | 平台層、合併分支、報告整合、demo 流程 |
+| A 平台與整合 | `main.asm`、`gdi.asm`、`draw.asm`、`data.asm`、`level.asm`、`ui.asm`、`record.asm`、`sound.asm` | 平台層、開場／暫停／展示模式／紀錄／音效、合併分支、報告整合、demo 流程 |
 | B 遊戲邏輯 | `game.asm` | 移動、轉向、碰撞、鑰匙／門／出口 |
 | C 3D 算圖 | `render.asm` | Raycasting 畫牆 |
 | D 貼圖與效果 | `textures.asm`、`effects.asm` | 程序化貼圖、暗角、閃光、小地圖光線 |

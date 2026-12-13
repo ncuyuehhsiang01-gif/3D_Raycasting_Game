@@ -36,6 +36,15 @@ g_flashColor    DWORD 0
 g_flashFrames   DWORD 0
 g_flashTotal    DWORD 1
 
+; --- [extra] 包裝功能 ---
+g_gameState     DWORD STATE_TITLE       ; 一開始是開場畫面
+g_pauseTick     DWORD 0
+g_fxTextures    DWORD 1                 ; 展示開關預設全開
+g_fxFog         DWORD 1
+g_fxVignette    DWORD 1
+g_bestTime      DWORD 0
+g_newRecord     DWORD 0
+
 ; ============================================================================
 ;  沒有初始值的大陣列（放在 .data? 不會讓 .exe 變大）
 ; ============================================================================

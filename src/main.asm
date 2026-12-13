@@ -6,8 +6,10 @@ TITLE main.asm - entry point, window, main loop
 ;  對應 C++ 原型：WinMain、WndProc
 ;
 ;  主迴圈每一幀的順序（改順序前先跟大家討論）：
-;      UpdateGame → RenderBackground → RenderWalls → PostProcess
-;      → RenderMinimap → Gfx_Present
+;      [Ui_Update] → UpdateGame → RenderBackground → RenderWalls → PostProcess
+;      → [Ui_DimScreen] → RenderMinimap → Gfx_Present
+;  [extra] Ui_Update 在開場畫面 / 暫停時回傳 0，這一幀就不執行 UpdateGame；
+;          開場畫面不畫小地圖。
 ;
 ;  課程工具用 /subsystem:console 連結，所以執行時會多一個主控台視窗，
 ;  可以用 Irvine32 的 WriteString / WriteDec / DumpRegs 印除錯訊息。
@@ -23,7 +25,7 @@ WINDOW_STYLE = WS_OVERLAPPED OR WS_CAPTION OR WS_SYSMENU OR WS_MINIMIZEBOX
 ; ============================================================================
 .data
 szClassName     BYTE "AsmRaycasterWnd", 0
-szTitle         BYTE "ASM Final Project - Raycaster", 0
+szTitle         BYTE "3D Raycasting Escape - x86 Assembly Final Project", 0
 szBoot          BYTE "[main] starting...", 0Dh, 0Ah, 0
 szGdiOk         BYTE "[main] gdi32 loaded", 0Dh, 0Ah, 0
 szWinOk         BYTE "[main] window created, entering main loop", 0Dh, 0Ah, 0
@@ -110,6 +112,9 @@ main PROC
     INVOKE Gfx_Init, hMainWnd
     INVOKE InitTables
     INVOKE InitGame
+    INVOKE Record_Load                          ; [extra] 讀最佳紀錄
+    INVOKE Sound_Init                           ; [extra] 載入音效（失敗就靜音）
+    INVOKE Ui_Init                              ; [extra] 從開場畫面開始（要在 InitGame 之後）
 
     mov  edx, OFFSET szWinOk
     call WriteString
@@ -145,11 +150,17 @@ CheckFrameTime:
 DoFrame:
     mov  lastFrame, eax
 
-    INVOKE UpdateGame
+    INVOKE Ui_Update                            ; [extra] 開場 / 暫停時回傳 0
+    .IF eax != 0
+        INVOKE UpdateGame
+    .ENDIF
     INVOKE RenderBackground
     INVOKE RenderWalls
     INVOKE PostProcess
-    INVOKE RenderMinimap
+    INVOKE Ui_DimScreen                         ; [extra] 開場 / 暫停時畫面變暗
+    .IF g_gameState != STATE_TITLE              ; [extra] 開場畫面不畫小地圖
+        INVOKE RenderMinimap
+    .ENDIF
     INVOKE Gfx_Present, hMainWnd
 
     ; (d) 每秒更新一次 FPS
@@ -177,6 +188,8 @@ main ENDP
 WndProc PROC hWnd:DWORD, uMsg:DWORD, wParam:DWORD, lParam:DWORD
 ; 視窗訊息處理：只處理「按一下就觸發一次」的按鍵；
 ; 「按住持續移動」的按鍵由 UpdateGame 用 IsKeyDown 每幀檢查。
+; [extra] Esc 以外的按鍵（Enter、P、R、Tab、1/2/3）交給 ui.asm 的 Ui_OnKey，
+;         它會依目前的遊戲狀態決定要做什麼。
 ;-----------------------------------------------------------------------------
     mov  eax, uMsg
 
@@ -184,10 +197,8 @@ WndProc PROC hWnd:DWORD, uMsg:DWORD, wParam:DWORD, lParam:DWORD
         mov  eax, wParam
         .IF eax == VK_ESCAPE                    ; Esc：離開
             INVOKE DestroyWindow, hWnd
-        .ELSEIF eax == VK_TAB                   ; Tab：切換除錯資訊
-            xor  g_showDebug, 1
-        .ELSEIF eax == 'R'                      ; R：重新開始
-            INVOKE InitGame
+        .ELSE
+            INVOKE Ui_OnKey, wParam, lParam
         .ENDIF
         xor  eax, eax
         ret
